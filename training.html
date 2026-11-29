@@ -64,9 +64,35 @@ h3{font-size:1.05rem}h4{font-size:1.05rem}p{margin:6px 0}ol,ul{margin:0;padding:
 <div class="what"><div class="chips"><span class="badge">Level 3</span><span class="tag one">Single</span></div><h4>KWD full</h4><p class="src">Topic list: KWD full</p></div>
 <div class="detail"><p><strong>Focus</strong>Scope, structure, sources and rules, with a worked example.</p><p><strong>Check</strong>Complete one part of a sample request.</p><p><strong>Leader</strong><input class="lead" data-day="14" type="text" placeholder="Assign leader" aria-label="Leader for day 14"></p></div></li><li class="row l3"><div class="day"><span>Day</span><b>15</b></div>
 <div class="what"><div class="chips"><span class="badge">Level 3</span><span class="tag opt">Optional</span></div><h4>Task with trainee as lead</h4><p class="src">Topic list: Tasks with trainee as lead</p></div>
-<div class="detail"><p><strong>Focus</strong>Each trainee leads a sample request from brief to delivery.</p><p><strong>Check</strong>Feedback from the trainer on the lead role.</p><p><strong>Leader</strong><input class="lead" data-day="15" type="text" placeholder="Assign leader" aria-label="Leader for day 15"></p></div></li></ol><script>
-document.querySelectorAll('.lead').forEach(function(i){var k='reso-training-leader-'+i.dataset.day;
-try{i.value=localStorage.getItem(k)||''}catch(e){}
-i.addEventListener('input',function(){try{localStorage.setItem(k,i.value)}catch(e){}})});
+<div class="detail"><p><strong>Focus</strong>Each trainee leads a sample request from brief to delivery.</p><p><strong>Check</strong>Feedback from the trainer on the lead role.</p><p><strong>Leader</strong><input class="lead" data-day="15" type="text" placeholder="Assign leader" aria-label="Leader for day 15"></p></div></li></ol><script src="gist.js?v=8"></script>
+<script>
+(function(){
+var NS='training',P='reso-training-leader-',inputs=document.querySelectorAll('.lead');
+function g(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function s(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+var status=document.createElement('p');status.className='note';status.id='syncstat';
+document.querySelector('.back').after(status);
+function key(i){return P+i.dataset.day}
+function ts(i){return Number(g(key(i)+':ts'))||0}
+function entries(){var o={};inputs.forEach(function(i){var v=g(key(i));
+ if(v===null)return;
+ /* values filled in before sync existed have no timestamp: give them a low one so remote wins if newer */
+ var t=ts(i)||1;o['day'+i.dataset.day]={value:v,ts:t}});return o}
+async function sync(){
+ if(!window.Gist||!Gist.pullNs){status.textContent='Saved on this device only.';return}
+ var remote=await Gist.pullNs(NS);
+ if(remote===null){status.textContent='Saved on this device only. Sign in on the hub to sync.';return}
+ inputs.forEach(function(i){var r=remote['day'+i.dataset.day];
+  if(r&&r.ts>ts(i)){i.value=r.value;s(key(i),r.value);s(key(i)+':ts',String(r.ts))}});
+ var ok=await Gist.pushNs(NS,entries());
+ status.textContent=ok?'Leaders synced.':'Sync failed; saved on this device.';
+}
+inputs.forEach(function(i){i.value=g(key(i))||'';
+ var t;i.addEventListener('input',function(){s(key(i),i.value);s(key(i)+':ts',String(Date.now()));
+  clearTimeout(t);t=setTimeout(function(){
+   if(window.Gist&&Gist.pushNs){var o={};o['day'+i.dataset.day]={value:i.value,ts:ts(i)};
+    Gist.pushNs(NS,o).then(function(ok){status.textContent=ok?'Leaders synced.':'Saved on this device only.'})}},600)})});
+sync();
+})();
 </script>
 </main></body></html>
