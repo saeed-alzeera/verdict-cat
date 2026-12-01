@@ -102,6 +102,11 @@ export async function onRequest(context) {
       const headers = { Authorization: 'Bearer ' + key };
       const inm = request.headers.get('If-None-Match');
       if (inm) headers['If-None-Match'] = inm;
+      // Audiobooks are streamed: pass Range through so seeking works.
+      const rng = request.headers.get('Range');
+      if (rng) headers['Range'] = rng;
+      const ifr = request.headers.get('If-Range');
+      if (ifr) headers['If-Range'] = ifr;
       const r = await fetch(WORKER + url.pathname, { method: request.method, headers });
       const out = new Headers(r.headers);
       out.set('Cache-Control', 'private, max-age=3600');
