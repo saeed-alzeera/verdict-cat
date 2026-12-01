@@ -5,7 +5,6 @@
       "title": "Carl’s Doomsday Scenario: Dungeon Crawler Carl, Book 2",
       "author": "Matt Dinniman",
       "duration": 41295.366,
-      "audio": "https://github.com/saeed-alzeera/verdict-cat/releases/download/audiobook-carls-doomsday-scenario/carls-doomsday-scenario.m4b",
       "cover": "audiobooks-cover/carls-doomsday-scenario.jpg",
       "chapters": [
         {
@@ -119,6 +118,148 @@
         {
           "title": "028",
           "start": 41013.73
+        }
+      ],
+      "parts": [
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-00.m4a",
+          "start": 0,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-01.m4a",
+          "start": 1500.009,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-02.m4a",
+          "start": 3000.018,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-03.m4a",
+          "start": 4500.004,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-04.m4a",
+          "start": 6000.013,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-05.m4a",
+          "start": 7500.022,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-06.m4a",
+          "start": 9000.008,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-07.m4a",
+          "start": 10500.017,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-08.m4a",
+          "start": 12000.003,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-09.m4a",
+          "start": 13500.012,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-10.m4a",
+          "start": 15000.021,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-11.m4a",
+          "start": 16500.007,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-12.m4a",
+          "start": 18000.016,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-13.m4a",
+          "start": 19500.002,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-14.m4a",
+          "start": 21000.011,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-15.m4a",
+          "start": 22500.02,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-16.m4a",
+          "start": 24000.006,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-17.m4a",
+          "start": 25500.015,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-18.m4a",
+          "start": 27000.001,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-19.m4a",
+          "start": 28500.01,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-20.m4a",
+          "start": 30000.019,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-21.m4a",
+          "start": 31500.005,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-22.m4a",
+          "start": 33000.014,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-23.m4a",
+          "start": 34500.023,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-24.m4a",
+          "start": 36000.009,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-25.m4a",
+          "start": 37500.018,
+          "dur": 1499.986
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-26.m4a",
+          "start": 39000.004,
+          "dur": 1500.009
+        },
+        {
+          "src": "audiobooks-data/carls-doomsday-scenario/part-27.m4a",
+          "start": 40500.013,
+          "dur": 795.353
         }
       ]
     }
