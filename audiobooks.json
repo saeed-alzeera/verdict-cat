@@ -1,0 +1,126 @@
+{
+  "audiobooks": [
+    {
+      "slug": "carls-doomsday-scenario",
+      "title": "Carl’s Doomsday Scenario: Dungeon Crawler Carl, Book 2",
+      "author": "Matt Dinniman",
+      "duration": 41295.366,
+      "audio": "https://github.com/saeed-alzeera/verdict-cat/releases/download/audiobook-carls-doomsday-scenario/carls-doomsday-scenario.m4b",
+      "cover": "audiobooks-cover/carls-doomsday-scenario.jpg",
+      "chapters": [
+        {
+          "title": "001",
+          "start": 0
+        },
+        {
+          "title": "002",
+          "start": 20.572
+        },
+        {
+          "title": "003",
+          "start": 1533.352
+        },
+        {
+          "title": "004",
+          "start": 3327.14
+        },
+        {
+          "title": "005",
+          "start": 4208.5
+        },
+        {
+          "title": "006",
+          "start": 5259.087
+        },
+        {
+          "title": "007",
+          "start": 6426.911
+        },
+        {
+          "title": "008",
+          "start": 8146.558
+        },
+        {
+          "title": "009",
+          "start": 10091.16
+        },
+        {
+          "title": "010",
+          "start": 11628.808
+        },
+        {
+          "title": "011",
+          "start": 13411.404
+        },
+        {
+          "title": "012",
+          "start": 14711.071
+        },
+        {
+          "title": "013",
+          "start": 15803.919
+        },
+        {
+          "title": "014",
+          "start": 17239.794
+        },
+        {
+          "title": "015",
+          "start": 18421.736
+        },
+        {
+          "title": "016",
+          "start": 20217.08
+        },
+        {
+          "title": "017",
+          "start": 21934.288
+        },
+        {
+          "title": "018",
+          "start": 22904.674
+        },
+        {
+          "title": "019",
+          "start": 25024.795
+        },
+        {
+          "title": "020",
+          "start": 26879.001
+        },
+        {
+          "title": "021",
+          "start": 29184.626
+        },
+        {
+          "title": "022",
+          "start": 31300.336
+        },
+        {
+          "title": "023",
+          "start": 33367.817
+        },
+        {
+          "title": "024",
+          "start": 35298.348
+        },
+        {
+          "title": "025",
+          "start": 36538.363
+        },
+        {
+          "title": "026",
+          "start": 38288.103
+        },
+        {
+          "title": "027",
+          "start": 39445.571
+        },
+        {
+          "title": "028",
+          "start": 41013.73
+        }
+      ]
+    }
+  ]
+}
