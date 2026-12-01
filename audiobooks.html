@@ -243,13 +243,22 @@
   });
 
   async function loadCatalogue() {
-    if (!Gist.isConnected()) { books = []; renderList(); return; }
+    // Books hosted as GitHub Release assets (listed in audiobooks.json), available without signing in.
+    var hosted = [];
+    try {
+      var s = await fetch('audiobooks.json', { cache: 'no-store' });
+      if (s.ok) hosted = (await s.json()).audiobooks || [];
+    } catch (e) {}
+    books = hosted;
+    if (!Gist.isConnected()) { renderList(); return; }
     try {
       var r = await fetch(WORKER + '/audiobooks', { cache: 'no-store', headers: { Authorization: 'Bearer ' + Gist.syncKey() } });
       if (!r.ok) throw new Error(r.status);
       var local = function (u) { return u && u.indexOf(WORKER + '/files/') === 0 ? u.slice(WORKER.length) : u; };
-      books = ((await r.json()).audiobooks || []).map(function (b) { b.audio = local(b.audio); b.cover = local(b.cover); return b; });
-    } catch (e) { books = []; toast('Could not load audiobooks. Try signing in again.'); }
+      var remote = ((await r.json()).audiobooks || []).map(function (b) { b.audio = local(b.audio); b.cover = local(b.cover); return b; });
+      var have = {}; hosted.forEach(function (b) { have[b.slug] = 1; });
+      books = hosted.concat(remote.filter(function (b) { return !have[b.slug]; }));
+    } catch (e) { if (!hosted.length) toast('Could not load audiobooks. Try signing in again.'); }
     renderList();
   }
 
