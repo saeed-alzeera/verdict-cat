@@ -40,6 +40,12 @@ import { DurableObject } from 'cloudflare:workers';
 const CHUNK_BYTES = 1024 * 1024;
 const MAX_EPUB_BYTES = 25 * 1024 * 1024;
 const MAX_COVER_BYTES = 8 * 1024 * 1024;
+// Audiobooks (m4b) are uploaded in 4 MiB parts (each part = 4 chunks) and
+// streamed back with Range support, a few chunks per DO call, so a book never
+// has to fit in memory.
+const AUDIO_PART_BYTES = 4 * CHUNK_BYTES;
+const MAX_AUDIO_BYTES = 1536 * 1024 * 1024;
+const AUDIO_BATCH_CHUNKS = 4;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,150}$/;
 const CLYDE_MAX_RESULT = 100000;
 const CLYDE_THREAD_TURNS = 5;     // earlier turns handed to a follow-up
@@ -59,7 +65,8 @@ const SIGNUP_PER_HOUR = 5;
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Clyde-Secret',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Clyde-Secret, Range, If-Range',
+  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -219,6 +226,12 @@ export class SyncStore extends DurableObject {
         slug TEXT PRIMARY KEY, title TEXT, author TEXT,
         epub_key TEXT, cover_key TEXT, hidden INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS audiobooks (
+        slug TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL,
+        duration REAL NOT NULL DEFAULT 0, chapters TEXT NOT NULL DEFAULT '[]',
+        audio_key TEXT NOT NULL, cover_key TEXT,
+        created_at INTEGER NOT NULL, uploader TEXT
       );
       CREATE TABLE IF NOT EXISTS users (
         uid TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
@@ -436,6 +449,80 @@ export class SyncStore extends DurableObject {
     });
   }
 
+  // ── Audiobooks ─────────────────────────────────────────────────────────
+  // Parts are written straight to the final key. Part 0 clears the old copy
+  // first, and the book only appears in the catalogue once finishAudio() has
+  // checked every chunk is present.
+  putAudioPart(key, part, bytes) {
+    const buf = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer;
+    const per = AUDIO_PART_BYTES / CHUNK_BYTES;
+    this.ctx.storage.transactionSync(() => {
+      if (part === 0) {
+        this.sql.exec('DELETE FROM blob_chunks WHERE key = ?', key);
+        this.sql.exec('DELETE FROM blob_meta WHERE key = ?', key);
+      }
+      for (let off = 0, i = 0; off < buf.byteLength; off += CHUNK_BYTES, i++) {
+        this.sql.exec(
+          'INSERT OR REPLACE INTO blob_chunks (key, idx, data) VALUES (?, ?, ?)',
+          key, part * per + i, buf.slice(off, off + CHUNK_BYTES)
+        );
+      }
+    });
+  }
+
+  // Confirms the stored chunks add up to `size` bytes, then publishes the file.
+  finishAudio(key, type, size) {
+    const row = [...this.sql.exec(
+      'SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(data)), 0) AS bytes, COALESCE(MAX(idx), -1) AS top FROM blob_chunks WHERE key = ?', key
+    )][0];
+    if (row.bytes !== size || row.n !== row.top + 1) return false;
+    const etag = '"' + Date.now().toString(36) + '-' + size.toString(36) + '"';
+    this.sql.exec(
+      `INSERT INTO blob_meta (key, type, size, etag) VALUES (?, ?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET type = excluded.type, size = excluded.size, etag = excluded.etag`,
+      key, type, size, etag
+    );
+    return true;
+  }
+
+  // Chunks [first, last] of a stored file, in order.
+  readChunks(key, first, last) {
+    return [...this.sql.exec(
+      'SELECT data FROM blob_chunks WHERE key = ? AND idx >= ? AND idx <= ? ORDER BY idx', key, first, last
+    )].map((r) => r.data);
+  }
+
+  listAudiobooks() {
+    return [...this.sql.exec(
+      `SELECT a.* FROM audiobooks a JOIN blob_meta m ON m.key = a.audio_key ORDER BY a.created_at`
+    )];
+  }
+
+  getAudiobook(slug) {
+    return [...this.sql.exec('SELECT * FROM audiobooks WHERE slug = ?', slug)][0] || null;
+  }
+
+  putAudiobook(a) {
+    this.sql.exec(
+      `INSERT INTO audiobooks (slug, title, author, duration, chapters, audio_key, cover_key, created_at, uploader)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (slug) DO UPDATE SET title = excluded.title, author = excluded.author,
+         duration = excluded.duration, chapters = excluded.chapters,
+         audio_key = excluded.audio_key, cover_key = COALESCE(excluded.cover_key, audiobooks.cover_key)`,
+      a.slug, a.title, a.author, a.duration, a.chapters, a.audio_key, a.cover_key, a.created_at, a.uploader
+    );
+  }
+
+  setAudiobookCover(slug, coverKey) {
+    this.sql.exec('UPDATE audiobooks SET cover_key = ? WHERE slug = ?', coverKey, slug);
+  }
+
+  removeAudiobook(slug) {
+    const row = this.getAudiobook(slug);
+    if (row) this.sql.exec('DELETE FROM audiobooks WHERE slug = ?', slug);
+    return row;
+  }
+
   listBooks() {
     return [...this.sql.exec(
       'SELECT slug, title, author, epub_key, cover_key, hidden, created_at FROM books ORDER BY created_at'
@@ -483,6 +570,67 @@ function bookJson(row, origin) {
   };
 }
 
+function audiobookJson(row, origin) {
+  const file = (k) => (k ? origin + '/files/' + k : null);
+  let chapters = [];
+  try { chapters = JSON.parse(row.chapters); } catch (e) { /* keep [] */ }
+  return {
+    slug: row.slug, title: row.title, author: row.author,
+    duration: row.duration, chapters,
+    audio: file(row.audio_key), cover: file(row.cover_key),
+    createdAt: row.created_at,
+  };
+}
+
+// Serves a stored file with Range support, streaming a few chunks at a time.
+async function serveRanged(store, key, meta, request, headers) {
+  const size = meta.size;
+  headers.set('Accept-Ranges', 'bytes');
+  let start = 0, end = size - 1, status = 200;
+  const range = request.headers.get('Range');
+  const ifRange = request.headers.get('If-Range');
+  if (range && (!ifRange || ifRange === meta.etag)) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (!m || (m[1] === '' && m[2] === '')) {
+      headers.set('Content-Range', 'bytes */' + size);
+      return new Response(null, { status: 416, headers });
+    }
+    if (m[1] === '') {
+      start = Math.max(0, size - parseInt(m[2], 10));
+    } else {
+      start = parseInt(m[1], 10);
+      if (m[2] !== '') end = Math.min(end, parseInt(m[2], 10));
+    }
+    if (start > end || start >= size) {
+      headers.set('Content-Range', 'bytes */' + size);
+      return new Response(null, { status: 416, headers });
+    }
+    status = 206;
+    headers.set('Content-Range', 'bytes ' + start + '-' + end + '/' + size);
+  }
+  headers.set('Content-Length', String(end - start + 1));
+  if (request.method === 'HEAD') return new Response(null, { status, headers });
+
+  let pos = start;
+  const body = new ReadableStream({
+    async pull(ctrl) {
+      if (pos > end) { ctrl.close(); return; }
+      const first = Math.floor(pos / CHUNK_BYTES);
+      const last = Math.min(Math.floor(end / CHUNK_BYTES), first + AUDIO_BATCH_CHUNKS - 1);
+      const bufs = await store.readChunks(key, first, last);
+      for (let i = 0; i < bufs.length; i++) {
+        const base = (first + i) * CHUNK_BYTES;
+        const u = new Uint8Array(bufs[i]);
+        const s = Math.max(pos - base, 0);
+        const e = Math.min(end - base + 1, u.length);
+        if (e > s) ctrl.enqueue(u.subarray(s, e));
+      }
+      pos = (last + 1) * CHUNK_BYTES;
+    },
+  });
+  return new Response(body, { status, headers });
+}
+
 function extFor(file) {
   if (/png/i.test(file.type) || /\.png$/i.test(file.name || '')) return 'png';
   return 'jpg';
@@ -499,7 +647,7 @@ export default {
     const isRead = request.method === 'GET' || request.method === 'HEAD';
 
     // Catalogue and files need a valid key: books are not public.
-    if (isRead && (parts[0] === 'files' || parts[0] === 'books')) {
+    if (isRead && (parts[0] === 'files' || parts[0] === 'books' || parts[0] === 'audiobooks')) {
       if (!(await authenticate(request, env, store))) return fail(401, 'Sign in required');
     }
     if (isRead && parts[0] === 'files' && parts.length > 1) {
@@ -512,12 +660,17 @@ export default {
       headers.set('Cache-Control', 'private, max-age=3600');
       // Revalidating clients skip the (comparatively expensive) chunk read.
       if (request.headers.get('If-None-Match') === meta.etag) return new Response(null, { status: 304, headers });
+      if (key.startsWith('audio/')) return serveRanged(store, key, meta, request, headers);
       if (request.method === 'HEAD') {
         headers.set('Content-Length', String(meta.size));
         return new Response(null, { headers });
       }
       const file = await store.getBlob(key);
       return new Response(file.bytes, { headers });
+    }
+    if (isRead && parts[0] === 'audiobooks' && parts.length === 1) {
+      const rows = await store.listAudiobooks();
+      return json({ audiobooks: rows.map((r) => audiobookJson(r, origin)) });
     }
     if (isRead && parts[0] === 'books' && parts.length === 1) {
       const rows = await store.listBooks();
@@ -839,6 +992,68 @@ export default {
           if (keys.length) await store.deleteBlobs(keys);
         }
         return json({ ok: true, hidden: !removed });
+      }
+    }
+
+    if (parts[0] === 'audiobooks' && parts.length >= 2) {
+      const slug = parts[1];
+      if (!SLUG_RE.test(slug)) return fail(400, 'Bad slug');
+      const existing = await store.getAudiobook(slug);
+      const mayWrite = who.owner || !existing || existing.uploader === who.uid;
+      const audioKey = 'audio/' + slug + '.m4b';
+
+      // PUT /audiobooks/:slug/part/:n  raw bytes, at most 4 MiB, n = 0, 1, 2, ...
+      if (parts[2] === 'part' && parts.length === 4 && request.method === 'PUT') {
+        if (!mayWrite) return fail(403, 'That slug belongs to another upload');
+        const n = Number(parts[3]);
+        if (!Number.isInteger(n) || n < 0 || n * AUDIO_PART_BYTES >= MAX_AUDIO_BYTES) return fail(400, 'Bad part number');
+        const buf = await request.arrayBuffer();
+        if (buf.byteLength === 0 || buf.byteLength > AUDIO_PART_BYTES) return fail(400, 'Part must be 1 byte to 4 MiB');
+        await store.putAudioPart(audioKey, n, buf);
+        return json({ ok: true });
+      }
+
+      // PUT /audiobooks/:slug/cover  raw jpeg/png
+      if (parts[2] === 'cover' && parts.length === 3 && request.method === 'PUT') {
+        if (!existing) return fail(404, 'Finish the audiobook upload first');
+        if (!mayWrite) return fail(403, 'That slug belongs to another upload');
+        const type = /png/i.test(request.headers.get('Content-Type') || '') ? 'image/png' : 'image/jpeg';
+        const buf = await request.arrayBuffer();
+        if (buf.byteLength === 0 || buf.byteLength > MAX_COVER_BYTES) return fail(400, 'Cover must be 1 byte to 8 MiB');
+        const coverKey = 'covers/audio-' + slug + (type === 'image/png' ? '.png' : '.jpg');
+        await store.putBlob(coverKey, type, buf);
+        if (existing.cover_key && existing.cover_key !== coverKey) await store.deleteBlobs([existing.cover_key]);
+        await store.setAudiobookCover(slug, coverKey);
+        return json({ audiobook: audiobookJson(await store.getAudiobook(slug), origin) });
+      }
+
+      // PUT /audiobooks/:slug  JSON { title, author, size, duration, chapters } once every part is up
+      if (parts.length === 2 && request.method === 'PUT') {
+        if (!mayWrite) return fail(403, 'That slug belongs to another upload');
+        const body = await readJson(request);
+        const title = String((body && body.title) || '').trim();
+        const author = String((body && body.author) || '').trim();
+        const size = body && body.size;
+        if (!title || !author) return fail(400, 'title and author are required');
+        if (!Number.isInteger(size) || size < 1 || size > MAX_AUDIO_BYTES) return fail(400, 'size must be the file size in bytes');
+        const chapters = Array.isArray(body.chapters)
+          ? body.chapters.slice(0, 2000).map((c) => ({ title: String(c.title || '').slice(0, 200), start: Number(c.start) || 0 }))
+          : [];
+        if (!(await store.finishAudio(audioKey, 'audio/mp4', size))) return fail(409, 'Uploaded parts do not add up to size');
+        await store.putAudiobook({
+          slug, title, author, duration: Number(body.duration) || 0, chapters: JSON.stringify(chapters),
+          audio_key: audioKey, cover_key: null,
+          created_at: existing ? existing.created_at : Date.now(), uploader: existing ? existing.uploader : who.uid,
+        });
+        return json({ audiobook: audiobookJson(await store.getAudiobook(slug), origin) });
+      }
+
+      if (parts.length === 2 && request.method === 'DELETE') {
+        if (!existing) return fail(404, 'Not found');
+        if (!who.owner && existing.uploader !== who.uid) return fail(403, 'You can only delete audiobooks you uploaded');
+        const removed = await store.removeAudiobook(slug);
+        await store.deleteBlobs([removed.audio_key, removed.cover_key].filter(Boolean));
+        return json({ ok: true });
       }
     }
 

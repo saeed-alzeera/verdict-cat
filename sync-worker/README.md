@@ -73,8 +73,27 @@ No storage quota. Existing data stays with the owner key; accounts start empty.
 | PUT | `/books/:slug` | key | multipart `title`, `author`, `epub`, optional `cover` |
 | DELETE | `/books/:slug` | key | removes an upload; for a book baked into `library.html` records a hidden marker |
 | GET | `/files/*` | key | epub / cover bytes |
+| GET | `/audiobooks` | key | audiobook catalogue (title, author, duration, chapters, urls) |
+| PUT | `/audiobooks/:slug/part/:n` | key | raw bytes, up to 4 MiB; part 0 clears any previous copy |
+| PUT | `/audiobooks/:slug` | key | JSON `{title, author, size, duration, chapters}`; publishes once the parts add up to `size` |
+| PUT | `/audiobooks/:slug/cover` | key | raw jpeg/png |
+| DELETE | `/audiobooks/:slug` | key | owner, or the uploader |
+
+`/files/audio/*` supports `Range` requests, so audiobooks stream and seek.
 
 Namespaces in use: `progress`, `regions`, `docs`.
+
+## Audiobooks
+
+`audiobooks.html` plays `.m4b` files streamed from the same Durable Object
+storage (up to 1.5 GiB each, stored as 1 MiB chunks, read back a few chunks at
+a time). Add one from a machine with ffmpeg:
+
+```sh
+KEY=<sync key> node sync-worker/upload-audiobook.mjs path/to/book.m4b
+```
+
+Title, author, chapters, duration and embedded cover art come from the file.
 
 ## Clyde (send prompts to Claude Code)
 

@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Audiobooks</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="favicon-180.png" />
+<link rel="shortcut icon" href="favicon.ico" />
+<script src="gist.js?v=8"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0f1117; --surface: #1a1d23; --border: #2e3238; --text: #e8eaed;
+    --muted: #8b9099; --accent: #5b9bd5; --green: #4caf82; --card-hover: #1f2229;
+  }
+  html, body { min-height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  button { font: inherit; color: inherit; }
+
+  header { padding: 22px 40px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-family: Georgia, 'Times New Roman', serif; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+  header .spacer { flex: 1; }
+  .hdr-btn { background: none; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 12px; padding: 5px 11px; cursor: pointer; text-decoration: none; transition: border-color .15s, color .15s; }
+  .hdr-btn:hover { border-color: var(--accent); color: var(--accent); }
+  #file-input { display: none; }
+
+  main { max-width: 900px; margin: 0 auto; padding: 24px 40px 48px; }
+  .section-label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 12px; }
+
+  /* ── Library list ── */
+  #list { display: grid; gap: 10px; margin-bottom: 28px; }
+  .ab-card { display: flex; gap: 14px; align-items: center; width: 100%; text-align: left; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; transition: border-color .15s, background .15s; }
+  .ab-card:hover { border-color: var(--accent); background: var(--card-hover); }
+  .ab-card.active { border-color: var(--accent); }
+  .ab-thumb { width: 64px; height: 64px; border-radius: 6px; object-fit: cover; background: #23272e; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 26px; }
+  .ab-meta { min-width: 0; flex: 1; }
+  .ab-title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ab-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .ab-bar { height: 3px; background: var(--border); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+  .ab-bar > i { display: block; height: 100%; background: var(--green); width: 0; }
+  #empty { color: var(--muted); font-size: 14px; padding: 18px; border: 1px dashed var(--border); border-radius: 10px; }
+
+  /* ── Player ── */
+  #player { display: none; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+  #player.on { display: block; }
+  .p-top { display: flex; gap: 18px; align-items: center; }
+  #p-cover { width: 120px; height: 120px; border-radius: 10px; object-fit: cover; background: #23272e; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 44px; }
+  #p-title { font-family: Georgia, serif; font-size: 20px; line-height: 1.25; }
+  #p-author { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  #p-chapter { font-size: 13px; color: var(--accent); margin-top: 10px; }
+  #p-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+  #seek-wrap { margin: 22px 0 6px; }
+  #seek { width: 100%; accent-color: var(--accent); height: 22px; cursor: pointer; }
+  .times { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .controls { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 14px 0 6px; }
+  .ctl { background: none; border: 1px solid var(--border); border-radius: 50%; width: 46px; height: 46px; cursor: pointer; font-size: 13px; display: flex; align-items: center; justify-content: center; transition: border-color .15s, color .15s; }
+  .ctl:hover { border-color: var(--accent); color: var(--accent); }
+  .ctl.big { width: 64px; height: 64px; background: var(--accent); border-color: var(--accent); color: #fff; font-size: 24px; }
+  .ctl.big:hover { color: #fff; filter: brightness(1.1); }
+
+  .opts { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 16px; font-size: 13px; color: var(--muted); }
+  .opts label { display: flex; align-items: center; gap: 6px; }
+  select { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 13px; max-width: 100%; }
+  #sleep-left { font-variant-numeric: tabular-nums; color: var(--accent); }
+
+  #chapters { margin-top: 20px; max-height: 260px; overflow-y: auto; border-top: 1px solid var(--border); padding-top: 8px; }
+  .chap { display: flex; justify-content: space-between; gap: 12px; width: 100%; background: none; border: 0; border-radius: 6px; padding: 8px 10px; font-size: 13px; text-align: left; cursor: pointer; color: var(--text); }
+  .chap:hover { background: var(--card-hover); }
+  .chap.cur { color: var(--accent); background: rgba(91,155,213,.1); }
+  .chap span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #23272e; border: 1px solid var(--border); padding: 9px 16px; border-radius: 8px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: 90vw; }
+  #toast.on { opacity: 1; }
+
+  @media (max-width: 768px) {
+    header { padding: 16px; }
+    header h1 { font-size: 22px; }
+    main { padding: 16px 16px 40px; }
+    #player { padding: 16px; }
+    #p-cover { width: 84px; height: 84px; font-size: 32px; }
+    #p-title { font-size: 17px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <a class="hdr-btn" href="hub.html">&#8592; Hub</a>
+  <h1>Audiobooks</h1>
+  <span class="spacer"></span>
+  <button class="hdr-btn" id="open-btn" type="button">Play a file&hellip;</button>
+  <input id="file-input" type="file" accept=".m4b,.m4a,.mp3,audio/mp4,audio/x-m4b,audio/*" />
+</header>
+
+<main>
+  <div class="section-label">Library</div>
+  <div id="list"></div>
+
+  <section id="player" aria-label="Player">
+    <div class="p-top">
+      <div id="p-cover">🎧</div>
+      <div>
+        <div id="p-title"></div>
+        <div id="p-author"></div>
+        <div id="p-chapter"></div>
+        <div id="p-note"></div>
+      </div>
+    </div>
+
+    <div id="seek-wrap">
+      <input id="seek" type="range" min="0" max="1" step="1" value="0" aria-label="Seek" />
+      <div class="times"><span id="t-cur">0:00</span><span id="t-left"></span><span id="t-dur">0:00</span></div>
+    </div>
+
+    <div class="controls">
+      <button class="ctl" id="prev-ch" title="Previous chapter" aria-label="Previous chapter">&#9198;</button>
+      <button class="ctl" id="back" title="Back 30 seconds" aria-label="Back 30 seconds">−30</button>
+      <button class="ctl big" id="play" title="Play / pause (space)" aria-label="Play">&#9654;</button>
+      <button class="ctl" id="fwd" title="Forward 30 seconds" aria-label="Forward 30 seconds">+30</button>
+      <button class="ctl" id="next-ch" title="Next chapter" aria-label="Next chapter">&#9197;</button>
+    </div>
+
+    <div class="opts">
+      <label>Speed
+        <select id="speed">
+          <option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.1">1.1×</option>
+          <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option>
+          <option value="2">2×</option><option value="2.5">2.5×</option><option value="3">3×</option>
+        </select>
+      </label>
+      <label>Sleep timer
+        <select id="sleep">
+          <option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option>
+          <option value="45">45 min</option><option value="60">60 min</option><option value="chapter">End of chapter</option>
+        </select>
+      </label>
+      <span id="sleep-left"></span>
+    </div>
+
+    <div id="chapters"></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+(function () {
+  var WORKER = Gist.workerUrl;
+  var NS = 'audio';
+  var SKIP = 30;
+  var $ = function (id) { return document.getElementById(id); };
+  var audio = new Audio();
+  audio.preload = 'metadata';
+
+  var books = [];          // hosted audiobooks from the catalogue
+  var cur = null;          // { id, title, author, cover, duration, chapters:[{title,start}], local? }
+  var progress = {};       // id -> { pos, dur, ts }
+  var seeking = false;
+  var lastSave = 0, lastPush = 0;
+  var sleepTimer = null, sleepEnd = 0, sleepAtChapter = false;
+  var objectUrl = null;
+
+  // ── helpers ─────────────────────────────────────────────────────────────
+  function toast(msg) {
+    var t = $('toast'); t.textContent = msg; t.classList.add('on');
+    clearTimeout(toast.h); toast.h = setTimeout(function () { t.classList.remove('on'); }, 3500);
+  }
+  function fmt(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+  }
+  function fmtLong(s) {
+    var h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60);
+    return h ? h + ' h ' + m + ' min' : m + ' min';
+  }
+  function chapterName(c, i) { return /^\d+$/.test(c.title || '') || !c.title ? 'Chapter ' + (i + 1) : c.title; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function duration() { return isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (cur && cur.duration) || 0; }
+  function chapterIndex(t) {
+    var ch = cur && cur.chapters; if (!ch || !ch.length) return -1;
+    var i = 0; for (var k = 0; k < ch.length; k++) { if (ch[k].start <= t + 0.25) i = k; else break; }
+    return i;
+  }
+
+  // ── progress (local + synced) ───────────────────────────────────────────
+  function loadLocalProgress() {
+    try { progress = JSON.parse(localStorage.getItem('vc-audio-progress') || '{}') || {}; } catch (e) { progress = {}; }
+  }
+  function saveLocalProgress() {
+    try { localStorage.setItem('vc-audio-progress', JSON.stringify(progress)); } catch (e) {}
+  }
+  function record(force) {
+    if (!cur || !audio.duration) return;
+    var now = Date.now();
+    if (!force && now - lastSave < 3000) return;
+    lastSave = now;
+    progress[cur.id] = { pos: Math.floor(audio.currentTime), dur: Math.floor(duration()), ts: now };
+    saveLocalProgress();
+    if (!cur.local && (force || now - lastPush > 15000)) push(force === 'unload');
+  }
+  function push(keepalive) {
+    if (!Gist.isConnected()) return;
+    var e = {};
+    // Positions in files played from this device stay on this device.
+    for (var id in progress) if (id.indexOf('local:') !== 0) { e[id] = { value: { pos: progress[id].pos, dur: progress[id].dur }, ts: progress[id].ts }; }
+    lastPush = Date.now();
+    Gist.pushNs(NS, e, keepalive);
+  }
+  async function pullProgress() {
+    var remote = await Gist.pullNs(NS); if (!remote) return;
+    for (var id in remote) {
+      var r = remote[id]; if (!r || !r.value) continue;
+      var l = progress[id];
+      if (!l || r.ts > l.ts) progress[id] = { pos: r.value.pos, dur: r.value.dur, ts: r.ts };
+    }
+    saveLocalProgress();
+  }
+
+  // ── library ─────────────────────────────────────────────────────────────
+  function renderList() {
+    var el = $('list');
+    if (!books.length) {
+      el.innerHTML = '<div id="empty">' + (Gist.isConnected()
+        ? 'No audiobooks yet. Use “Play a file…” to listen to an .m4b from this device.'
+        : 'Sign in from the Hub to see your audiobooks, or use “Play a file…” to listen to an .m4b from this device.') + '</div>';
+      return;
+    }
+    el.innerHTML = books.map(function (b) {
+      var p = progress[b.slug], pct = p && p.dur ? Math.min(100, Math.round(p.pos / p.dur * 100)) : 0;
+      var sub = esc(b.author) + (b.duration ? ' · ' + fmtLong(b.duration) : '') + (pct ? ' · ' + pct + '%' : '');
+      var thumb = b.cover ? '<img class="ab-thumb" src="' + esc(b.cover) + '" alt="" loading="lazy">' : '<div class="ab-thumb">🎧</div>';
+      return '<button type="button" class="ab-card' + (cur && cur.id === b.slug ? ' active' : '') + '" data-slug="' + esc(b.slug) + '">' + thumb +
+        '<div class="ab-meta"><div class="ab-title">' + esc(b.title) + '</div><div class="ab-sub">' + sub + '</div>' +
+        '<div class="ab-bar"><i style="width:' + pct + '%"></i></div></div></button>';
+    }).join('');
+  }
+  $('list').addEventListener('click', function (e) {
+    var card = e.target.closest('.ab-card'); if (!card) return;
+    var b = books.filter(function (x) { return x.slug === card.dataset.slug; })[0];
+    if (b) openBook({ id: b.slug, title: b.title, author: b.author, cover: b.cover, duration: b.duration, chapters: b.chapters || [], src: b.audio });
+  });
+
+  async function loadCatalogue() {
+    if (!Gist.isConnected()) { books = []; renderList(); return; }
+    try {
+      var r = await fetch(WORKER + '/audiobooks', { cache: 'no-store', headers: { Authorization: 'Bearer ' + Gist.syncKey() } });
+      if (!r.ok) throw new Error(r.status);
+      var local = function (u) { return u && u.indexOf(WORKER + '/files/') === 0 ? u.slice(WORKER.length) : u; };
+      books = ((await r.json()).audiobooks || []).map(function (b) { b.audio = local(b.audio); b.cover = local(b.cover); return b; });
+    } catch (e) { books = []; toast('Could not load audiobooks. Try signing in again.'); }
+    renderList();
+  }
+
+  // ── player ──────────────────────────────────────────────────────────────
+  function openBook(book, opts) {
+    if (cur) record(true);
+    cur = book; opts = opts || {};
+    clearSleep();
+    if (objectUrl && !book.local) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+    audio.src = book.src;
+    audio.playbackRate = parseFloat($('speed').value);
+    audio.preservesPitch = true;
+
+    var p = progress[book.id];
+    var start = p && p.pos > 5 && (!p.dur || p.pos < p.dur - 10) ? p.pos : 0;
+    var seekOnce = function () { audio.removeEventListener('loadedmetadata', seekOnce); if (start) audio.currentTime = start; refresh(); };
+    audio.addEventListener('loadedmetadata', seekOnce);
+    audio.load();
+
+    $('player').classList.add('on');
+    $('p-title').textContent = book.title;
+    $('p-author').textContent = book.author || '';
+    $('p-note').textContent = start ? 'Resuming at ' + fmt(start) : '';
+    var cv = $('p-cover');
+    if (book.cover) cv.outerHTML = '<img id="p-cover" src="' + esc(book.cover) + '" alt="">';
+    else cv.outerHTML = '<div id="p-cover">🎧</div>';
+    renderChapters(); renderList(); setupMediaSession(); refresh();
+    document.title = book.title + ' · Audiobooks';
+    $('player').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (opts.play !== false) audio.play().catch(function () { /* needs a tap on some browsers */ });
+  }
+
+  function renderChapters() {
+    var el = $('chapters'), ch = cur && cur.chapters || [];
+    if (!ch.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    el.style.display = '';
+    el.innerHTML = ch.map(function (c, i) {
+      return '<button type="button" class="chap" data-i="' + i + '"><span>' + esc(chapterName(c, i)) + '</span><span>' + fmt(c.start) + '</span></button>';
+    }).join('');
+  }
+  $('chapters').addEventListener('click', function (e) {
+    var b = e.target.closest('.chap'); if (!b) return;
+    audio.currentTime = cur.chapters[+b.dataset.i].start; audio.play().catch(function () {});
+  });
+
+  var lastChapter = -2;
+  function refresh() {
+    if (!cur) return;
+    var d = duration(), t = audio.currentTime || 0;
+    if (!seeking) { $('seek').max = Math.floor(d) || 1; $('seek').value = Math.floor(t); }
+    $('t-cur').textContent = fmt(t);
+    $('t-dur').textContent = fmt(d);
+    var rate = audio.playbackRate || 1;
+    $('t-left').textContent = d ? '-' + fmt((d - t) / rate) + ' left' : '';
+    var i = chapterIndex(t);
+    $('p-chapter').textContent = i >= 0 ? chapterName(cur.chapters[i], i) + ' of ' + cur.chapters.length : '';
+    if (i !== lastChapter) {
+      lastChapter = i;
+      var rows = $('chapters').children;
+      for (var k = 0; k < rows.length; k++) rows[k].classList.toggle('cur', k === i);
+      if (i >= 0 && rows[i] && !seeking) rows[i].scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  $('seek').addEventListener('input', function () { seeking = true; $('t-cur').textContent = fmt(+this.value); });
+  $('seek').addEventListener('change', function () { audio.currentTime = +this.value; seeking = false; record(true); });
+  $('play').addEventListener('click', toggle);
+  $('back').addEventListener('click', function () { skip(-SKIP); });
+  $('fwd').addEventListener('click', function () { skip(SKIP); });
+  $('prev-ch').addEventListener('click', prevChapter);
+  $('next-ch').addEventListener('click', nextChapter);
+  $('speed').addEventListener('change', function () {
+    audio.playbackRate = parseFloat(this.value);
+    try { localStorage.setItem('vc-audio-speed', this.value); } catch (e) {}
+    refresh();
+  });
+  $('sleep').addEventListener('change', function () { setSleep(this.value); });
+
+  function toggle() { if (audio.paused) audio.play().catch(function () {}); else audio.pause(); }
+  function skip(s) { audio.currentTime = Math.max(0, Math.min(duration(), audio.currentTime + s)); }
+  function nextChapter() {
+    var i = chapterIndex(audio.currentTime);
+    if (i >= 0 && i < cur.chapters.length - 1) audio.currentTime = cur.chapters[i + 1].start; else skip(5 * 60);
+  }
+  function prevChapter() {
+    var i = chapterIndex(audio.currentTime);
+    if (i < 0) { skip(-5 * 60); return; }
+    // Within the first few seconds of a chapter, go to the one before it.
+    var target = audio.currentTime - cur.chapters[i].start > 4 || i === 0 ? i : i - 1;
+    audio.currentTime = cur.chapters[target].start;
+  }
+
+  audio.addEventListener('timeupdate', function () { refresh(); record(false); });
+  audio.addEventListener('durationchange', refresh);
+  audio.addEventListener('ratechange', refresh);
+  audio.addEventListener('play', function () { $('play').innerHTML = '&#10074;&#10074;'; $('play').setAttribute('aria-label', 'Pause'); setState(); });
+  audio.addEventListener('pause', function () { $('play').innerHTML = '&#9654;'; $('play').setAttribute('aria-label', 'Play'); record(true); setState(); });
+  audio.addEventListener('ended', function () {
+    if (cur && audio.duration) { progress[cur.id] = { pos: Math.floor(audio.duration), dur: Math.floor(audio.duration), ts: Date.now() }; saveLocalProgress(); if (!cur.local) push(); renderList(); }
+  });
+  audio.addEventListener('error', function () {
+    if (!cur) return;
+    toast(cur.local ? 'This browser cannot play that file.' : 'Could not load the audiobook. Try signing in again.');
+  });
+  window.addEventListener('pagehide', function () { record('unload'); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) record(true); });
+
+  // ── sleep timer ─────────────────────────────────────────────────────────
+  function clearSleep() { clearInterval(sleepTimer); sleepTimer = null; sleepEnd = 0; sleepAtChapter = false; $('sleep').value = '0'; $('sleep-left').textContent = ''; }
+  function setSleep(v) {
+    clearInterval(sleepTimer); sleepTimer = null; sleepEnd = 0; sleepAtChapter = false; $('sleep-left').textContent = '';
+    if (v === '0') return;
+    if (v === 'chapter') { sleepAtChapter = true; $('sleep-left').textContent = 'until chapter ends'; return; }
+    sleepEnd = Date.now() + parseInt(v, 10) * 60000;
+    var tick = function () {
+      var left = sleepEnd - Date.now();
+      if (left <= 0) { audio.pause(); clearSleep(); toast('Sleep timer: paused'); return; }
+      $('sleep-left').textContent = fmt(left / 1000) + ' left';
+    };
+    tick(); sleepTimer = setInterval(tick, 1000);
+  }
+  audio.addEventListener('timeupdate', function () {
+    if (!sleepAtChapter || !cur) return;
+    var i = chapterIndex(audio.currentTime), ch = cur.chapters;
+    var endAt = i >= 0 && i < ch.length - 1 ? ch[i + 1].start : duration();
+    if (audio.currentTime >= endAt - 0.4) { audio.pause(); clearSleep(); toast('Sleep timer: paused at end of chapter'); }
+  });
+
+  // ── lock screen / media keys ────────────────────────────────────────────
+  function setupMediaSession() {
+    if (!('mediaSession' in navigator) || !cur) return;
+    var art = cur.cover ? [{ src: new URL(cur.cover, location.href).href, sizes: '600x600' }] : [];
+    navigator.mediaSession.metadata = new MediaMetadata({ title: cur.title, artist: cur.author || '', album: 'Audiobooks', artwork: art });
+    var set = function (a, fn) { try { navigator.mediaSession.setActionHandler(a, fn); } catch (e) {} };
+    set('play', function () { audio.play(); });
+    set('pause', function () { audio.pause(); });
+    set('seekbackward', function () { skip(-SKIP); });
+    set('seekforward', function () { skip(SKIP); });
+    set('previoustrack', prevChapter);
+    set('nexttrack', nextChapter);
+    set('seekto', function (d) { audio.currentTime = d.seekTime; });
+  }
+  function setState() {
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (!cur || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.target.tagName)) return;
+    if (e.key === ' ') { e.preventDefault(); toggle(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); skip(-SKIP); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); skip(SKIP); }
+  });
+
+  // ── play a local file ───────────────────────────────────────────────────
+  $('open-btn').addEventListener('click', function () { $('file-input').click(); });
+  $('file-input').addEventListener('change', function () {
+    var f = this.files && this.files[0]; this.value = '';
+    if (!f) return;
+    if (cur) record(true);
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = URL.createObjectURL(f);
+    var name = f.name.replace(/\.[^.]+$/, '');
+    // Local files are not uploaded and their position is remembered on this device only.
+    var id = 'local:' + f.name + ':' + f.size;
+    openBook({ id: id, title: name, author: 'From this device', cover: null, duration: 0, chapters: [], src: objectUrl, local: true });
+    $('p-note').textContent = (progress[id] && progress[id].pos > 5 ? 'Resuming at ' + fmt(progress[id].pos) + ' · ' : '') + 'Plays from this device only, no chapters list.';
+  });
+
+  // ── init ────────────────────────────────────────────────────────────────
+  (async function init() {
+    try { var sp = localStorage.getItem('vc-audio-speed'); if (sp) $('speed').value = sp; } catch (e) {}
+    loadLocalProgress();
+    renderList();
+    await Promise.all([loadCatalogue(), pullProgress()]);
+    renderList();
+    var want = new URLSearchParams(location.search).get('book');
+    var b = books.filter(function (x) { return x.slug === want; })[0];
+    if (b) openBook({ id: b.slug, title: b.title, author: b.author, cover: b.cover, duration: b.duration, chapters: b.chapters || [], src: b.audio }, { play: false });
+  })();
+})();
+</script>
+</body>
+</html>
