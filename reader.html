@@ -593,6 +593,18 @@
       return text.trim().split(/\s+/).filter(Boolean).length;
     }
 
+    // Some EPUBs hard-code colours on child elements (e.g. black text), which
+    // the body-level override can't beat and so vanish on the dark theme.
+    // Force descendants to inherit the theme colour in every loaded chapter.
+    rendition.hooks.content.register(function(contents) {
+      var doc = contents.document;
+      if (!doc || !doc.head) return;
+      var st = doc.createElement('style');
+      st.textContent = 'body *:not(a):not(img):not(svg):not(svg *) { color: inherit !important; background-color: transparent !important; }'
+        + ' a { color: inherit !important; }';
+      doc.head.appendChild(st);
+    });
+
     function applyTheme() {
       var p = THEME_PALETTES[theme];
       rendition.themes.override('background', p.bg);
