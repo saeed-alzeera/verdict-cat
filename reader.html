@@ -600,8 +600,14 @@
       var doc = contents.document;
       if (!doc || !doc.head) return;
       var st = doc.createElement('style');
-      st.textContent = 'body *:not(a):not(img):not(svg):not(svg *) { color: inherit !important; background-color: transparent !important; }'
-        + ' a { color: inherit !important; }';
+      // Keep selectors simple: older Safari drops a whole rule if :not() holds
+      // a complex selector, which would silently disable the fix.
+      var c = THEME_PALETTES[theme].color;
+      st.id = 'reader-force-color';
+      st.textContent = 'html body, body *, body *::before, body *::after'
+        + ' { color: ' + c + ' !important; -webkit-text-fill-color: ' + c + ' !important; text-shadow: none !important; }'
+        + ' body * { background-color: transparent !important; }'
+        + ' img, svg, svg * { -webkit-text-fill-color: initial !important; }';
       doc.head.appendChild(st);
     });
 
@@ -610,6 +616,12 @@
       rendition.themes.override('background', p.bg);
       rendition.themes.override('color', p.color);
       rendition.themes.override('line-height', '1.7');
+      try {
+        rendition.getContents().forEach(function(ct) {
+          var st = ct.document.getElementById('reader-force-color');
+          if (st) st.textContent = st.textContent.replace(/#[0-9a-fA-F]{6}/g, p.color);
+        });
+      } catch (e) {}
       document.body.style.background = p.appBg;
       var metaTheme = document.querySelector('meta[name="theme-color"]');
       if (metaTheme) metaTheme.setAttribute('content', p.appBg);
