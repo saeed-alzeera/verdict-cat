@@ -11,7 +11,8 @@
 <link rel="shortcut icon" href="favicon.ico" />
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js"></script>
-<script src="gist.js?v=8"></script>
+<script src="gist.js?v=9"></script>
+<script src="progress.js?v=1"></script>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -518,16 +519,10 @@
     }).catch(function() { return null; });
   }
 
-  function storageKey() { return 'epub-progress:' + slug; }
-
-  var lastGistChapter = null;
-  var gistIdleTimer   = null;
+  var progressPct = null;   // latest known fraction read (0..1), once locations exist
 
   function saveProgress(cfi) {
-    try {
-      localStorage.setItem(storageKey(), cfi);
-      Gist.touchProgress(storageKey(), Date.now());
-    } catch(e) {}
+    Progress.record(slug, cfi, progressPct);
     var badge = document.getElementById('saved-badge');
     badge.classList.add('show');
     setTimeout(function() { badge.classList.remove('show'); }, 1200);
@@ -537,29 +532,26 @@
   }
 
   function loadProgress() {
-    try { return localStorage.getItem(storageKey()); } catch(e) { return null; }
+    var p = Progress.get(slug);
+    return p ? p.cfi : null;
   }
 
-  // Push to Gist: immediately on chapter change, debounced (30s) within a chapter
-  function scheduleGistPush(immediate) {
-    clearTimeout(gistIdleTimer);
-    if (immediate) { Gist.push(storageKey()); }
-    else { gistIdleTimer = setTimeout(function() { Gist.push(storageKey()); }, 30000); }
+  // Reflect whether every page turn has reached the server. Progress retries on
+  // its own (backoff, back online, tab shown/hidden); this only tells the reader.
+  function syncLabel() {
+    var st = Progress.status();
+    return st.pending > 0 ? (st.lastError ? 'Sync (offline)' : 'Sync (' + st.pending + ')') : 'Sync';
   }
-
-  // Flush only this book, with keepalive so the request survives the unload.
-  function flushProgress() {
-    clearTimeout(gistIdleTimer);
-    Gist.push(storageKey(), true);
+  function refreshSyncButtons() {
+    ['sync-btn', 'm-sync-btn'].forEach(function(id) {
+      var b = document.getElementById(id);
+      if (!b || b.disabled) return;
+      b.textContent = syncLabel();
+      var st = Progress.status();
+      b.title = st.lastError ? st.lastError : 'Sync reading progress now';
+    });
   }
-
-  window.addEventListener('beforeunload', flushProgress);
-  // beforeunload doesn't fire reliably on mobile (tab backgrounding, bfcache),
-  // so also flush whenever the page is hidden — the actual point a reader
-  // stops reading on a phone.
-  document.addEventListener('visibilitychange', function() {
-    if (document.visibilityState === 'hidden') flushProgress();
-  });
+  Progress.onStatus(refreshSyncButtons);
 
   function showError(msg) {
     document.getElementById('loading').style.display = 'none';
@@ -656,7 +648,7 @@
     // slow or unreachable sync server hold up opening the book: give the pull
     // a few seconds, then open from localStorage regardless.
     var pullPromise = Gist.isConnected()
-      ? Promise.race([Gist.pull(), new Promise(function(r) { setTimeout(r, 4000); })])
+      ? Promise.race([Progress.pull(), new Promise(function(r) { setTimeout(r, 4000); })])
       : Promise.resolve([]);
     var openPromise = pullPromise.then(function() {
       var savedCfi = loadProgress();
@@ -685,6 +677,7 @@
     function updateProgressBar(cfi) {
       var pct = book.locations.percentageFromCfi(cfi);
       if (pct !== undefined && !isNaN(pct) && pct > 0) {
+        progressPct = pct;
         document.getElementById('progress-fill').style.width = (pct * 100).toFixed(1) + '%';
         document.getElementById('progress-label').textContent = Math.round(pct * 100) + '%';
         document.getElementById('m-progress-label').textContent = Math.round(pct * 100) + '% read';
@@ -698,8 +691,16 @@
     // most recent progress and clobber newer progress synced from elsewhere
     // the next time this device pushes (e.g. on click-away).
     var isInitialRelocate = true;
+    // Jumping to a position taken from the server also fires 'relocated'; that is
+    // not a page turn by the reader, so it must not be re-stamped as new progress.
+    var ignoreRelocateUntil = 0;
+    function jumpTo(cfi) {
+      ignoreRelocateUntil = Date.now() + 2000;
+      lastKnownCfi = cfi;
+      return rendition.display(cfi);
+    }
 
-    // Save progress on every real page turn; push to Gist on chapter change or after 30s idle
+    // Save progress on every real page turn; Progress uploads it a moment later (and retries until confirmed)
     rendition.on('relocated', function(loc) {
       if (!loc || !loc.start) return;
       lastKnownCfi = loc.start.cfi;
@@ -708,14 +709,10 @@
         updateProgressBar(loc.start.cfi);
         return;
       }
-      saveProgress(loc.start.cfi);
-      var chapterChanged = loc.start.href !== lastGistChapter;
-      if (chapterChanged) lastGistChapter = loc.start.href;
-      scheduleGistPush(chapterChanged);
-
       // Update progress bar (may be a no-op if locations aren't generated yet;
       // book.ready.then handles the re-apply after generation)
       updateProgressBar(loc.start.cfi);
+      if (Date.now() >= ignoreRelocateUntil) saveProgress(loc.start.cfi);
 
       // Minutes left in chapter
       var chapterHref = loc.start.href ? loc.start.href.split('#')[0] : '';
@@ -877,22 +874,38 @@
       if (!Gist.isConnected()) { alert('Connect sync from the Library page first.'); return; }
       btn.disabled = true;
       btn.textContent = 'Syncing…';
-      Gist.sync().then(function(changedKeys) {
-        var changedThisBook = changedKeys.indexOf(storageKey()) !== -1;
+      Progress.sync().then(function(res) {
+        var changedThisBook = res.changed.indexOf(slug) !== -1;
         if (changedThisBook) {
           var latestCfi = loadProgress();
-          if (latestCfi && latestCfi !== lastKnownCfi) {
-            lastKnownCfi = latestCfi;
-            rendition.display(latestCfi);
-          }
+          if (latestCfi && latestCfi !== lastKnownCfi) jumpTo(latestCfi);
+          hideRemoteBanner();
         }
-        btn.textContent = changedThisBook ? 'Synced ↻' : 'Synced';
-        setTimeout(function() { btn.textContent = 'Sync'; btn.disabled = false; }, 1600);
-      }).catch(function() {
-        btn.textContent = 'Sync failed';
-        setTimeout(function() { btn.textContent = 'Sync'; btn.disabled = false; }, 1600);
+        btn.textContent = !res.ok ? 'Sync failed' : (changedThisBook ? 'Synced ↻' : 'Synced');
+        setTimeout(function() { btn.disabled = false; refreshSyncButtons(); }, 1600);
       });
     }
+
+    // Another device moved this book while it is open: offer the jump, never yank the page.
+    var remoteBanner = null;
+    function hideRemoteBanner() { if (remoteBanner) { remoteBanner.remove(); remoteBanner = null; } }
+    Progress.onRemote(function(slugs) {
+      if (slugs.indexOf(slug) === -1) return;
+      var latest = loadProgress();
+      if (!latest || latest === lastKnownCfi || remoteBanner) return;
+      remoteBanner = document.createElement('div');
+      remoteBanner.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:1500;display:flex;gap:10px;align-items:center;padding:10px 14px;background:#1a1d23;color:#e8eaed;border:1px solid #2e3238;border-radius:12px;font:13px -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.4)';
+      var msg = document.createElement('span'); msg.textContent = 'You read further on another device.';
+      var go = document.createElement('button'); go.textContent = 'Jump there';
+      var no = document.createElement('button'); no.textContent = 'Stay';
+      [go, no].forEach(function(b) { b.style.cssText = 'padding:6px 10px;border-radius:8px;border:1px solid #2e3238;background:#2a2e36;color:#e8eaed;cursor:pointer;font-size:13px'; });
+      go.style.background = '#5b9bd5'; go.style.borderColor = '#5b9bd5'; go.style.color = '#fff';
+      go.addEventListener('click', function() { var c = loadProgress(); hideRemoteBanner(); if (c) jumpTo(c); });
+      no.addEventListener('click', hideRemoteBanner);
+      remoteBanner.appendChild(msg); remoteBanner.appendChild(go); remoteBanner.appendChild(no);
+      document.body.appendChild(remoteBanner);
+    });
+    refreshSyncButtons();
 
     document.getElementById('sync-btn').addEventListener('click', function() { runSync(this); });
 

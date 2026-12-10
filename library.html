@@ -8,7 +8,8 @@
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
 <link rel="apple-touch-icon" sizes="180x180" href="favicon-180.png" />
 <link rel="shortcut icon" href="favicon.ico" />
-<script src="gist.js?v=8"></script>
+<script src="gist.js?v=9"></script>
+<script src="progress.js?v=1"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="ebook-convert.js"></script>
 <style>
@@ -422,7 +423,7 @@
     visibleBooks = visibleBooks.slice().reverse();
     grid.innerHTML = '';
     visibleBooks.forEach(function(book) {
-      var hasSaved = !!localStorage.getItem('epub-progress:' + book.slug);
+      var hasSaved = !!Progress.get(book.slug);
       var a = document.createElement('a');
       a.className = 'book-card';
       a.href = 'reader.html?book=' + encodeURIComponent(book.slug);
@@ -527,15 +528,18 @@
   // ── Sync on load ──────────────────────────────────────────────────────────
   async function syncFromGist() {
     setSyncStatus('syncing');
-    await Gist.pull();
+    await Progress.pull();
+    var st = Progress.status();
     setSyncStatus('connected');
-    if (Gist.lastError) {
+    if (st.lastError) {
       document.getElementById('status-label').textContent = 'Sync failed';
       document.getElementById('status-dot').className = 'status-dot';
-      toast(Gist.lastError);
+      toast(st.lastError);
     }
     renderCards();
   }
+
+  Progress.onRemote(function() { renderCards(); });
 
   // ── Init ──────────────────────────────────────────────────────────────────
   refreshCatalog().then(renderCards);
@@ -547,7 +551,7 @@
   }
 
   // -- Upload ------------------------------------------------------------------
-  // Books are stored in the sync worker (R2) — no GitHub token or repo commit.
+  // Books are stored in the sync worker — no GitHub token or repo commit.
   var ulFile    = null;
   var ulCoverB64 = null;
   var ulCoverExt = null;
@@ -568,7 +572,7 @@
     try {
       await Gist.books.remove(book.slug);
       await refreshCatalog();
-      localStorage.removeItem('epub-progress:' + book.slug);
+      Progress.forget(book.slug);
       renderCards();
       toast('"' + book.title + '" deleted.');
     } catch(err) {

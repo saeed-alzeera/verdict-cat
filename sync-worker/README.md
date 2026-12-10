@@ -69,6 +69,9 @@ No storage quota. Existing data stays with the owner key; accounts start empty.
 | POST | `/admin/users/:name/(disable\|enable)` | owner | block / unblock an account |
 | GET | `/sync/:ns` | key | all entries `{ key: { value, ts } }` |
 | POST | `/sync/:ns` | key | `{ entries }` merged LWW; returns merged namespace |
+| GET | `/progress?since=<rev>` | key | reading positions changed after `rev` (0 = all) -> `{now, rev, records}` |
+| POST | `/progress` | key | `{records: [{slug, cfi, pct, at}]}`; newest `at` wins per book; returns the winning record for each slug |
+| DELETE | `/progress/:slug` | key | forget one book's position |
 | GET | `/books` | key | catalogue (includes `hidden` markers) |
 | PUT | `/books/:slug` | key | multipart `title`, `author`, `epub`, optional `cover` |
 | DELETE | `/books/:slug` | key | removes an upload; for a book baked into `library.html` records a hidden marker |
@@ -81,7 +84,27 @@ No storage quota. Existing data stays with the owner key; accounts start empty.
 
 `/files/audio/*` supports `Range` requests, so audiobooks stream and seek.
 
-Namespaces in use: `progress`, `regions`, `docs`.
+Namespaces in use: `regions`, `docs`.
+
+## Reading progress
+
+Handled by `/progress` and `progress.js`, not the generic `/sync/:ns` store.
+
+- One row per (account, book): `cfi`, `pct`, `at`, and a `rev` from a per-account
+  counter that only goes up. A client asks for "everything after the rev I last
+  saw", so it cannot miss a change, and polling is cheap.
+- `at` is the time of the page turn in **server time**: each response carries the
+  server clock and the client keeps the offset, so a device with a wrong clock
+  still orders its turns correctly. The server also clamps `at` to its own clock.
+  Newest `at` wins; a retried request that changes nothing does not bump `rev`.
+- The client writes every page turn synchronously to one localStorage entry and
+  marks it unsent until the server confirms. Unsent records are retried with
+  backoff, and again when the device comes online, the tab is shown, or (with
+  `keepalive`) hidden or closed. The reader's Sync button shows how many are unsent.
+- The first `/progress` call per account imports that account's old `progress`
+  namespace once. Existing device-local positions (`epub-progress:*`) are moved
+  into the new store on first load.
+
 
 ## Audiobooks
 
