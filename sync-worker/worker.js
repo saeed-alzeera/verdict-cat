@@ -26,6 +26,13 @@
  *   GET    /sync/:ns               -> { entries: { key: { value, ts } } }
  *   POST   /sync/:ns               { entries: { key: { value, ts } } }
  *                                  last-writer-wins per key; returns merged ns
+ *   GET    /progress?since=<rev>   -> { now, rev, records: [{ slug, cfi, pct, at, rev }] }
+ *                                  reading positions changed after <rev> (0 = all)
+ *   POST   /progress               { records: [{ slug, cfi, pct, at }] } -> { now, rev, records }
+ *                                  newest `at` wins per book; `at` is clamped to
+ *                                  the server clock; returns the winning record
+ *                                  for every slug sent
+ *   DELETE /progress/:slug         forget one book's position
  *   GET    /books                  -> { books: [...] }  (key required; includes hidden markers)
  *   PUT    /books/:slug            multipart: title, author, epub, [cover]
  *   DELETE /books/:slug            removes files; for a slug with no upload
@@ -53,6 +60,8 @@ const CLYDE_TURN_PROMPT_CHARS = 4000;
 const CLYDE_TURN_RESULT_CHARS = 6000;
 const CLYDE_TIMEOUT_MS = 10 * 60 * 1000;
 const CLYDE_KEEP_MS = 30 * 24 * 3600 * 1000;
+const PROGRESS_MAX_BATCH = 100;
+const PROGRESS_MAX_CFI = 4000;
 const NS_RE = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 const USERNAME_RE = /^[a-z0-9][a-z0-9_-]{2,23}$/;
 const USER_KEY_RE = /^vck_([0-9a-f]{16})_([A-Za-z0-9_-]{32})$/;
@@ -243,6 +252,15 @@ export class SyncStore extends DurableObject {
         code TEXT PRIMARY KEY, label TEXT, created_at INTEGER NOT NULL,
         used_by TEXT, used_at INTEGER
       );
+      CREATE TABLE IF NOT EXISTS progress (
+        owner TEXT NOT NULL, slug TEXT NOT NULL, cfi TEXT NOT NULL, pct REAL,
+        at INTEGER NOT NULL, rev INTEGER NOT NULL,
+        PRIMARY KEY (owner, slug)
+      );
+      CREATE INDEX IF NOT EXISTS progress_rev ON progress (owner, rev);
+      CREATE TABLE IF NOT EXISTS progress_meta (
+        owner TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, imported INTEGER NOT NULL DEFAULT 0
+      );
       CREATE TABLE IF NOT EXISTS attempts (
         k TEXT PRIMARY KEY, count INTEGER NOT NULL, first_ts INTEGER NOT NULL, until INTEGER NOT NULL DEFAULT 0
       );
@@ -308,6 +326,8 @@ export class SyncStore extends DurableObject {
   deleteUser(uid) {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM kv WHERE ns LIKE ?', 'u' + uid + ':%');
+      this.sql.exec('DELETE FROM progress WHERE owner = ?', uid);
+      this.sql.exec('DELETE FROM progress_meta WHERE owner = ?', uid);
       this.sql.exec('DELETE FROM users WHERE uid = ?', uid);
     });
   }
@@ -384,6 +404,83 @@ export class SyncStore extends DurableObject {
       }
     });
     return this.getNs(ns);
+  }
+
+  // ── Reading progress ───────────────────────────────────────────────────
+  // One row per (owner, book). `rev` is a per-owner counter that only goes up
+  // (it never repeats, even after deletes), so a client can ask for "everything
+  // after the rev I last saw" and cannot miss a change. Conflicts are settled by
+  // `at` (the reader's skew-corrected time of the page turn): newest wins.
+  progressMeta(owner) {
+    this.sql.exec('INSERT OR IGNORE INTO progress_meta (owner) VALUES (?)', owner);
+    return [...this.sql.exec('SELECT rev, imported FROM progress_meta WHERE owner = ?', owner)][0];
+  }
+  progressNextRev(owner) {
+    this.sql.exec('UPDATE progress_meta SET rev = rev + 1 WHERE owner = ?', owner);
+    return [...this.sql.exec('SELECT rev FROM progress_meta WHERE owner = ?', owner)][0].rev;
+  }
+  // Brings in positions from the old key-value 'progress' namespace, once per owner.
+  // Must run inside a transaction.
+  progressImportLegacy(owner, legacyNs, now) {
+    if (this.progressMeta(owner).imported) return;
+    for (const r of [...this.sql.exec('SELECT key, value, ts FROM kv WHERE ns = ?', legacyNs)]) {
+      if (!r.key.startsWith('epub-progress:') || r.value === null) continue;
+      const slug = r.key.slice('epub-progress:'.length);
+      let cfi;
+      try { cfi = JSON.parse(r.value); } catch (e) { continue; }
+      if (typeof cfi !== 'string' || !cfi || cfi.length > PROGRESS_MAX_CFI || !SLUG_RE.test(slug)) continue;
+      this.sql.exec(
+        'INSERT OR IGNORE INTO progress (owner, slug, cfi, pct, at, rev) VALUES (?, ?, ?, NULL, ?, ?)',
+        owner, slug, cfi, Math.min(Math.max(Number(r.ts) || 0, 0), now), this.progressNextRev(owner)
+      );
+    }
+    this.sql.exec('UPDATE progress_meta SET imported = 1 WHERE owner = ?', owner);
+  }
+  progressRows(owner, since) {
+    return [...this.sql.exec(
+      'SELECT slug, cfi, pct, at, rev FROM progress WHERE owner = ? AND rev > ? ORDER BY rev', owner, since
+    )];
+  }
+  progressList(owner, legacyNs, since) {
+    const now = Date.now();
+    let out;
+    this.ctx.storage.transactionSync(() => {
+      this.progressImportLegacy(owner, legacyNs, now);
+      out = { now, rev: this.progressMeta(owner).rev, records: this.progressRows(owner, since) };
+    });
+    return out;
+  }
+  // Applies a batch (already validated by the caller). Returns the stored record
+  // for every slug in the batch, whether or not the incoming one won.
+  progressPut(owner, legacyNs, records) {
+    const now = Date.now();
+    let out;
+    this.ctx.storage.transactionSync(() => {
+      this.progressImportLegacy(owner, legacyNs, now);
+      const slugs = [];
+      for (const r of records) {
+        const at = Math.min(Math.max(Math.floor(r.at), 0), now);
+        const cur = [...this.sql.exec('SELECT cfi, at FROM progress WHERE owner = ? AND slug = ?', owner, r.slug)][0];
+        slugs.push(r.slug);
+        if (cur && (cur.at > at || (cur.at === at && cur.cfi === r.cfi))) continue;  // stale, or a retry of what we have
+        this.sql.exec(
+          `INSERT INTO progress (owner, slug, cfi, pct, at, rev) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (owner, slug) DO UPDATE SET cfi = excluded.cfi, pct = excluded.pct, at = excluded.at, rev = excluded.rev`,
+          owner, r.slug, r.cfi, r.pct, at, this.progressNextRev(owner)
+        );
+      }
+      const marks = slugs.map(() => '?').join(',');
+      out = {
+        now, rev: this.progressMeta(owner).rev,
+        records: [...this.sql.exec(
+          `SELECT slug, cfi, pct, at, rev FROM progress WHERE owner = ? AND slug IN (${marks})`, owner, ...slugs
+        )],
+      };
+    });
+    return out;
+  }
+  progressDelete(owner, slug) {
+    this.sql.exec('DELETE FROM progress WHERE owner = ? AND slug = ?', owner, slug);
   }
 
   // ── Clyde runs (kv rows in ns 'clyde-run') ─────────────────────────────
@@ -922,6 +1019,38 @@ export default {
       let status = run.status;
       if (status === 'running' && Date.now() - run.created > CLYDE_TIMEOUT_MS) status = 'timeout';
       return json({ status, result: run.result || null, created: run.created });
+    }
+
+    // Reading progress: one record per book, newest `at` wins, delta reads by rev.
+    if (parts[0] === 'progress') {
+      const legacyNs = who.prefix + 'progress';
+      if (parts.length === 1 && request.method === 'GET') {
+        const since = Number(url.searchParams.get('since') || 0);
+        if (!Number.isInteger(since) || since < 0) return fail(400, 'Bad since');
+        return json(await store.progressList(who.uid, legacyNs, since));
+      }
+      if (parts.length === 1 && request.method === 'POST') {
+        const body = await readJson(request);
+        const list = body && body.records;
+        if (!Array.isArray(list) || !list.length || list.length > PROGRESS_MAX_BATCH) return fail(400, 'records: 1 to ' + PROGRESS_MAX_BATCH + ' required');
+        const seen = new Set(), clean = [];
+        for (const r of list) {
+          if (!r || typeof r.slug !== 'string' || !SLUG_RE.test(r.slug)) return fail(400, 'Bad slug');
+          if (typeof r.cfi !== 'string' || !r.cfi || r.cfi.length > PROGRESS_MAX_CFI) return fail(400, 'Bad position');
+          if (!Number.isFinite(r.at)) return fail(400, 'Each record needs a numeric at');
+          const pct = Number.isFinite(r.pct) ? Math.min(Math.max(r.pct, 0), 1) : null;
+          if (seen.has(r.slug)) continue;
+          seen.add(r.slug);
+          clean.push({ slug: r.slug, cfi: r.cfi, pct, at: r.at });
+        }
+        return json(await store.progressPut(who.uid, legacyNs, clean));
+      }
+      if (parts.length === 2 && request.method === 'DELETE') {
+        if (!SLUG_RE.test(parts[1])) return fail(400, 'Bad slug');
+        await store.progressDelete(who.uid, parts[1]);
+        return json({ ok: true });
+      }
+      return fail(404, 'Not found');
     }
 
     if (parts[0] === 'sync' && parts.length === 2) {

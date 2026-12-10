@@ -1,6 +1,4 @@
 (function(w) {
-  var TS_SUFFIX = ':ts';
-
   // Sync backend: the verdict-cat-sync Cloudflare Worker. Each person has their
   // own account (username + password chosen on this site, no real-world
   // identity) and an auto-generated sync key. The key is what every request
@@ -13,8 +11,6 @@
   // Custom regions (numbers.html) are synced in the 'regions' namespace.
   var LS_REGION_PREFIX    = 'vc-region:';
   var LS_REGION_TOMB_PREFIX = 'vc-region-tomb:';
-
-  function tsKey(k) { return k + TS_SUFFIX; }
 
   function syncKey() { return localStorage.getItem(LS_KEY) || ''; }
   function mode() { return syncKey() ? 'worker' : null; }
@@ -69,12 +65,6 @@
     })).entries || {};
   }
 
-  // Every localStorage write to an epub-progress key should go through this so
-  // the timestamp used for merge decisions always matches the value it guards.
-  function touch(key, ts) {
-    try { localStorage.setItem(tsKey(key), String(ts)); } catch(e) {}
-  }
-
   function setSession(key, username) {
     localStorage.setItem(LS_KEY, key);
     if (username) localStorage.setItem(LS_USER, username); else localStorage.removeItem(LS_USER);
@@ -98,14 +88,10 @@
     clear: function() {
       localStorage.removeItem(LS_KEY);
       localStorage.removeItem(LS_USER);
+      // Reading positions belong to the account that was signed in.
+      if (w.Progress) w.Progress.reset(); else localStorage.removeItem('vc-progress:v2');
       // Also end the server-side session, or the cookie would keep this device signed in.
       try { fetch('/__logout', { method: 'POST', keepalive: true, credentials: 'same-origin' }); } catch(e) {}
-    },
-
-    // Records that a progress key was just written locally, so pull() can
-    // tell whether a remote value is actually newer before overwriting it.
-    touchProgress: function(key, ts) {
-      touch(key, ts || Date.now());
     },
 
     // Check a pasted sync key. Returns WORKER_ID when the server accepts it.
@@ -171,14 +157,6 @@
       }
     },
 
-    // Push local progress, then pull — so a manual "Sync" action reconciles
-    // in both directions instead of only fetching. Returns the keys pull()
-    // changed, if any.
-    sync: async function() {
-      await w.Gist.push();
-      return await w.Gist.pull();
-    },
-
     // ── Custom regions (numbers.html) ─────────────────────────────────────
     // Each region lives at localStorage['vc-region:<id>'] = {id,name,countryCodes,updatedAt}.
     // A deleted region leaves a tombstone at 'vc-region-tomb:<id>' = deletedAt,
@@ -193,51 +171,8 @@
     },
 
     // ── Worker backend ────────────────────────────────────────────────────
-    // Namespaces are merged last-writer-wins per key on the server, so a
-    // stale device can never overwrite newer data and there is no
-    // read-modify-write race.
-
-    _workerPull: async function() {
-      var changed = [];
-      try {
-        var remote = await workerGetNs('progress');
-        Object.keys(remote).forEach(function(k) {
-          if (!k.startsWith('epub-progress:')) return;
-          var e = remote[k];
-          if (!e || !e.value) return;
-          var localTs = parseInt(localStorage.getItem(tsKey(k)) || '0', 10);
-          if (e.ts > localTs) {
-            localStorage.setItem(k, e.value);
-            touch(k, e.ts);
-            changed.push(k);
-          }
-        });
-      } catch(e) {}
-      return changed;
-    },
-
-    // onlyKey: push just that one progress key (what the reader does). With no
-    // key, every key that has a real timestamp is pushed. A key with no
-    // timestamp is never pushed: inventing "now" for it would let a stale
-    // position beat newer progress from another device.
-    _workerPush: async function(onlyKey, keepalive) {
-      try {
-        var entries = {};
-        function add(k) {
-          if (!k || !k.startsWith('epub-progress:') || k.endsWith(TS_SUFFIX)) return;
-          var ts = parseInt(localStorage.getItem(tsKey(k)) || '0', 10);
-          var val = localStorage.getItem(k);
-          if (!ts || !val) return;
-          entries[k] = { value: val, ts: ts };
-        }
-        if (onlyKey) add(onlyKey);
-        else for (var i = 0; i < localStorage.length; i++) add(localStorage.key(i));
-        if (!Object.keys(entries).length) return true;
-        // keepalive lets the request finish while the page is unloading.
-        await workerPostNs('progress', entries, keepalive);
-        return true;
-      } catch(e) { return false; }
-    },
+    // Namespaces are merged last-writer-wins per key on the server.
+    // (Reading positions no longer use this: see progress.js.)
 
     // Regions: 'r:<id>' = {name,countryCodes} @ updatedAt, 't:<id>' = tombstone @ deletedAt.
     _workerPullRegions: async function() {
@@ -300,8 +235,6 @@
     },
 
     // ── Dispatch (public API used by the pages) ───────────────────────────
-    pull:        function() { return w.Gist._workerPull(); },
-    push:        function(key, keepalive) { return w.Gist._workerPush(key, keepalive); },
     pullRegions: function() { return w.Gist._workerPullRegions(); },
     pushRegions: function() { return w.Gist._workerPushRegions(); },
 
