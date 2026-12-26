@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Spin</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spin">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#101218">
+<link rel="apple-touch-icon" href="/favicon-180.png">
+<!-- use-credentials: the site login would otherwise block the manifest -->
+<link rel="manifest" href="manifest.json" crossorigin="use-credentials">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:#101218}
+body{margin:0 auto;max-width:460px;min-height:100dvh;color:#f2f3f5;font:16px -apple-system,system-ui,sans-serif;
+  padding:calc(env(safe-area-inset-top) + 16px) 20px calc(env(safe-area-inset-bottom) + 24px);
+  display:flex;flex-direction:column;gap:16px;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+h1{margin:0;font-size:34px}
+#wrap{position:relative;width:100%;max-width:340px;margin:0 auto}
+#wrap::before{content:"";position:absolute;top:-4px;left:50%;margin-left:-12px;border:12px solid transparent;border-top:20px solid #fff;z-index:1}
+canvas{width:100%;aspect-ratio:1;display:block;transition:transform 3.5s cubic-bezier(.15,.85,.2,1)}
+#result{margin:0;text-align:center;font-size:24px;font-weight:700;min-height:30px}
+button,input{font:inherit;border:0;border-radius:14px;padding:14px 16px;color:inherit}
+button{background:#5b7cfa;font-weight:600}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.5}
+input{background:#1c1f28;flex:1;min-width:0;-webkit-user-select:text;user-select:text}
+form{display:flex;gap:8px}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+li{display:flex;justify-content:space-between;align-items:center;background:#1c1f28;border-radius:14px;padding:4px 4px 4px 16px}
+li button{background:none;color:#8b9099;padding:10px 16px}
+small{color:#8b9099;text-align:center}
+@media (prefers-reduced-motion:reduce){canvas{transition:none}}
+</style>
+</head>
+<body>
+<h1>Spin</h1>
+<div id="wrap"><canvas id="wheel" width="680" height="680" aria-hidden="true"></canvas></div>
+<p id="result" aria-live="polite"></p>
+<button id="spin">Spin the wheel</button>
+<form id="add"><input id="name" placeholder="Add a choice" maxlength="24" autocomplete="off"><button>Add</button></form>
+<ul id="list"></ul>
+<small id="status"></small>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'tryout-spin';
+let items = ['Pizza', 'Sushi', 'Burgers', 'Shawarma', 'Salad'];
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (Array.isArray(s)) items = s; } catch {}
+const colors = ['#5b7cfa','#f06595','#20c997','#fab005','#845ef7','#ff6b6b','#22b8cf'];
+let angle = 0, spinning = false;
+
+function draw() {
+  const c = $('wheel').getContext('2d'), r = 340, step = 2 * Math.PI / Math.max(items.length, 1);
+  c.clearRect(0, 0, 680, 680);
+  c.beginPath(); c.arc(r, r, r, 0, 2 * Math.PI); c.fillStyle = '#1c1f28'; c.fill();
+  items.forEach((t, i) => {
+    const a = -Math.PI / 2 + i * step;
+    c.beginPath(); c.moveTo(r, r); c.arc(r, r, r, a, a + step); c.fillStyle = colors[i % colors.length]; c.fill();
+    c.save(); c.translate(r, r); c.rotate(a + step / 2);
+    c.fillStyle = '#fff'; c.font = '600 30px -apple-system,system-ui,sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
+    c.fillText(t, r - 56, 0, r - 100); c.restore();
+  });
+}
+
+function render() {
+  $('list').replaceChildren(...items.map((t, i) => {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.textContent = '✕'; b.setAttribute('aria-label', 'Remove ' + t); b.disabled = spinning;
+    b.onclick = () => { items.splice(i, 1); save(); };
+    li.append(t, b); return li;
+  }));
+  $('spin').disabled = spinning || items.length < 2;
+  draw();
+}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(items)); } catch {}
+  $('result').textContent = ''; render();
+}
+
+$('add').onsubmit = e => {
+  e.preventDefault();
+  const t = $('name').value.trim();
+  if (!t || spinning) return;
+  items.push(t); $('name').value = ''; save();
+};
+
+$('spin').onclick = () => {
+  const i = Math.floor(Math.random() * items.length), slice = 360 / items.length;
+  // Turn so that the middle of slice i ends up under the pointer.
+  const target = (360 - (i + 0.5) * slice) % 360;
+  angle += 1800 + (target - angle % 360 + 360) % 360;
+  spinning = true; $('result').textContent = ''; render();
+  $('wheel').style.transform = `rotate(${angle}deg)`;
+  const wait = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 3600;
+  setTimeout(() => { spinning = false; render(); $('result').textContent = items[i] + '!'; }, wait);
+};
+
+const installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+function status() {
+  $('status').textContent = !navigator.onLine ? 'Offline, still working'
+    : installed ? 'Running from your Home Screen'
+    : 'In Safari: tap Share, then Add to Home Screen';
+}
+addEventListener('online', status); addEventListener('offline', status);
+// Keeps a copy of this page for offline use.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/tryout/sw.js');
+status(); render();
+</script>
+</body>
+</html>
