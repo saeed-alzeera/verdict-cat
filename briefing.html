@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex" />
+<title>The Daily Briefing</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<script src="gist.js?v=9"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :root { --paper: #f4efe4; --ink: #1b1a17; --muted: #6b665b; --rule: #1b1a17; --soft: #cfc7b3; --accent: #8a1c1c; }
+  html, body { margin: 0; background: #e6dfcd; color: var(--ink); }
+  body { font-family: Georgia, 'Times New Roman', serif; line-height: 1.55; }
+  #back { display: inline-block; margin: 14px 20px; font: 13px -apple-system, 'Segoe UI', sans-serif; color: var(--muted); text-decoration: none; }
+  #back:hover { color: var(--ink); }
+  .paper { max-width: 1040px; margin: 0 auto 40px; padding: 28px 44px 40px; background: var(--paper); box-shadow: 0 2px 18px rgba(0,0,0,.18); }
+
+  .masthead { text-align: center; border-bottom: 4px double var(--rule); padding-bottom: 12px; }
+  .masthead h1 { margin: 0; font-size: clamp(34px, 7vw, 68px); font-weight: 700; letter-spacing: .01em; font-family: 'Playfair Display', 'Times New Roman', Georgia, serif; line-height: 1.05; }
+  .dateline { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); padding: 6px 0; margin-bottom: 22px; font: 12px/1.4 -apple-system, 'Segoe UI', sans-serif; text-transform: uppercase; letter-spacing: .08em; }
+  .dateline button { font: inherit; text-transform: none; letter-spacing: 0; background: none; border: 1px solid var(--soft); border-radius: 4px; padding: 3px 10px; color: var(--ink); cursor: pointer; }
+  .dateline button:disabled { opacity: .35; cursor: default; }
+  .dateline .nav { display: flex; gap: 6px; }
+
+  .section-title { margin: 24px 0 14px; font: 700 13px -apple-system, 'Segoe UI', sans-serif; text-transform: uppercase; letter-spacing: .16em; border-top: 2px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 5px 0; }
+  .stories { column-count: 2; column-gap: 36px; column-rule: 1px solid var(--soft); }
+  .story { break-inside: avoid; margin: 0 0 22px; padding-bottom: 18px; border-bottom: 1px solid var(--soft); }
+  .story:last-child { border-bottom: 0; }
+  .story h2 { margin: 0 0 6px; font-size: 21px; line-height: 1.22; font-weight: 700; display: flex; align-items: flex-start; gap: 10px; }
+  .story h2 .hl { flex: 1; }
+  .story h2 a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--accent); }
+  .story h2 a:hover { color: var(--accent); }
+  .story p { margin: 0; font-size: 16px; text-align: justify; hyphens: auto; }
+  .src { margin-top: 6px; font: 12px -apple-system, 'Segoe UI', sans-serif; color: var(--muted); }
+  .src a { color: var(--muted); }
+  .votes { display: inline-flex; gap: 4px; flex: none; margin-top: 2px; }
+  .votes button { font-size: 15px; line-height: 1; padding: 3px 6px; background: none; border: 1px solid var(--soft); border-radius: 5px; cursor: pointer; filter: grayscale(1); opacity: .55; }
+  .votes button:hover { opacity: 1; }
+  .votes button.on { filter: none; opacity: 1; border-color: var(--ink); background: #fff8; }
+
+  .note, .msg { font: 14px -apple-system, 'Segoe UI', sans-serif; color: var(--muted); text-align: center; padding: 30px 0; }
+  .note { padding: 0 0 6px; font-style: italic; }
+  .msg.err { color: var(--accent); }
+  @media (max-width: 760px) {
+    .paper { padding: 18px 16px 28px; }
+    .stories { column-count: 1; }
+  }
+</style>
+</head>
+<body>
+<a id="back" href="hub.html">&#8592; Hub</a>
+<div class="paper">
+  <div class="masthead"><h1>The Daily Briefing</h1></div>
+  <div class="dateline">
+    <span id="edition-date">&nbsp;</span>
+    <span>Bahrain edition</span>
+    <span class="nav">
+      <button id="older" disabled>&#8592; Older</button>
+      <button id="newer" disabled>Newer &#8594;</button>
+    </span>
+  </div>
+  <div id="content"><div class="msg">Loading&hellip;</div></div>
+</div>
+
+<script>
+(function () {
+  var W = Gist.workerUrl;
+  var dates = [], current = null, votes = {};
+  var content = document.getElementById('content');
+
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ 'Authorization': 'Bearer ' + Gist.syncKey() }, opts.headers || {});
+    opts.cache = 'no-store';
+    return fetch(W + path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) { var e = new Error(d.error || ('Error ' + r.status)); e.status = r.status; throw e; }
+        return d;
+      });
+    });
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function message(text, err) {
+    content.replaceChildren(el('div', 'msg' + (err ? ' err' : ''), text));
+  }
+
+  function prettyDate(d) {
+    var t = new Date(d + 'T12:00:00Z');
+    return t.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  }
+
+  function voteButtons(date, id) {
+    var box = el('span', 'votes');
+    var up = el('button', '', '\uD83D\uDC4D'), down = el('button', '', '\uD83D\uDC4E');
+    up.title = 'Good story'; down.title = 'Poor story';
+    up.setAttribute('aria-label', 'Thumbs up'); down.setAttribute('aria-label', 'Thumbs down');
+    function paint() {
+      up.classList.toggle('on', votes[id] === 1);
+      down.classList.toggle('on', votes[id] === -1);
+    }
+    function cast(v) {
+      var next = votes[id] === v ? 0 : v;
+      var prev = votes[id];
+      if (next === 0) delete votes[id]; else votes[id] = next;
+      paint();
+      api('/briefing/' + date + '/vote', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ story: id, vote: next })
+      }).catch(function () {
+        if (prev === undefined) delete votes[id]; else votes[id] = prev;
+        paint();
+      });
+    }
+    up.onclick = function () { cast(1); };
+    down.onclick = function () { cast(-1); };
+    paint();
+    box.append(up, down);
+    return box;
+  }
+
+  function render(ed) {
+    document.getElementById('edition-date').textContent = prettyDate(ed.date);
+    var frag = document.createDocumentFragment();
+    if (ed.note) frag.append(el('div', 'note', ed.note));
+    ed.sections.forEach(function (sec) {
+      frag.append(el('div', 'section-title', sec.title));
+      var wrap = el('div', 'stories');
+      if (!sec.stories.length) wrap.append(el('div', 'msg', 'Nothing to report.'));
+      sec.stories.forEach(function (st) {
+        var story = el('article', 'story');
+        var h = el('h2');
+        var hl = el('span', 'hl');
+        if (st.url) {
+          var a = el('a', '', st.headline);
+          a.href = st.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          hl.append(a);
+        } else hl.textContent = st.headline;
+        h.append(hl, voteButtons(ed.date, st.id));
+        story.append(h, el('p', '', st.body));
+        var extra = (st.sources || []).filter(function (s) { return s.url !== st.url; });
+        if (st.source || extra.length) {
+          var src = el('div', 'src', st.source ? 'Source: ' + st.source : 'Also:');
+          extra.forEach(function (s, i) {
+            src.append(document.createTextNode(i || st.source ? ' \u00B7 ' : ' '));
+            var l = el('a', '', s.name || new URL(s.url).hostname);
+            l.href = s.url; l.target = '_blank'; l.rel = 'noopener noreferrer';
+            src.append(l);
+          });
+          story.append(src);
+        }
+        wrap.append(story);
+      });
+      frag.append(wrap);
+    });
+    content.replaceChildren(frag);
+  }
+
+  function load(date) {
+    current = date;
+    history.replaceState(null, '', '?d=' + date);
+    document.getElementById('older').disabled = dates.indexOf(date) >= dates.length - 1;
+    document.getElementById('newer').disabled = dates.indexOf(date) <= 0;
+    message('Loading\u2026');
+    api('/briefing/' + date).then(function (d) {
+      votes = d.votes || {};
+      render(d.edition);
+    }).catch(function (e) { message(e.message, true); });
+  }
+
+  function step(dir) {
+    var i = dates.indexOf(current) + dir;
+    if (i >= 0 && i < dates.length) load(dates[i]);
+  }
+  document.getElementById('older').onclick = function () { step(1); };
+  document.getElementById('newer').onclick = function () { step(-1); };
+
+  if (!Gist.syncKey()) { message('Sign in on the library page first.', true); return; }
+  api('/briefing').then(function (d) {
+    dates = d.dates || [];
+    if (!dates.length) { message('No briefing has been published yet. The first edition arrives at 8:00 AM Bahrain time.'); return; }
+    var want = new URLSearchParams(location.search).get('d');
+    load(dates.indexOf(want) >= 0 ? want : dates[0]);
+  }).catch(function (e) {
+    message(e.status === 403 ? 'This page is only available to the site owner.' : e.message, true);
+  });
+})();
+</script>
+</body>
+</html>

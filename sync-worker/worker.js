@@ -22,6 +22,12 @@
  *   GET/POST /admin/invites, DELETE /admin/invites/:code, GET /admin/users,
  *   POST /admin/users { username, password }, POST /admin/users/:name/password { password }, POST /admin/users/:name/(admin|unadmin) (owner key only; admin users can use the rest of /admin but not Clyde or the owner's data), DELETE /admin/users/:name, POST /admin/users/:name/(disable|enable)   owner key only
  *
+ *   GET    /briefing               -> { dates: [YYYY-MM-DD, ...] }   newest first (owner key)
+ *   GET    /briefing/:date         -> { edition, votes }             (owner key)
+ *   PUT    /briefing/:date         { sections: [...] }               owner key or BRIEFING_PUBLISH_KEY
+ *   POST   /briefing/:date/vote    { story, vote: 1 | -1 | 0 }       owner key
+ *   GET    /briefing/feedback      -> recent votes with headlines    owner key or BRIEFING_PUBLISH_KEY
+ *
  *   GET    /ping                   auth check
  *   GET    /sync/:ns               -> { entries: { key: { value, ts } } }
  *   POST   /sync/:ns               { entries: { key: { value, ts } } }
@@ -60,6 +66,9 @@ const CLYDE_TURN_PROMPT_CHARS = 4000;
 const CLYDE_TURN_RESULT_CHARS = 6000;
 const CLYDE_TIMEOUT_MS = 10 * 60 * 1000;
 const CLYDE_KEEP_MS = 30 * 24 * 3600 * 1000;
+const BRIEFING_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BRIEFING_ID_RE = /^[a-z0-9][a-z0-9-]{0,60}$/;
+const BRIEFING_MAX_BYTES = 200000;
 const PROGRESS_MAX_BATCH = 100;
 const PROGRESS_MAX_CFI = 4000;
 const NS_RE = /^[a-z0-9][a-z0-9_-]{0,40}$/;
@@ -213,6 +222,34 @@ function clientIp(request) {
 
 async function readJson(request) {
   try { return await request.json(); } catch (e) { return null; }
+}
+
+// Validates and trims a briefing edition: { sections: [{ id, title, stories:
+// [{ id, headline, url, body, sources? }] }] }. Returns the clean object, or an
+// error string. Only http(s) links are kept, so a story can't carry javascript: URLs.
+function cleanEdition(b) {
+  if (!b || !Array.isArray(b.sections) || !b.sections.length || b.sections.length > 20) return 'sections: 1 to 20 required';
+  const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const link = (v) => { try { const u = new URL(v); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : ''; } catch (e) { return ''; } };
+  const sections = [];
+  for (const sec of b.sections) {
+    if (!sec || !BRIEFING_ID_RE.test(sec.id || '') || !str(sec.title, 80)) return 'Each section needs an id and title';
+    if (!Array.isArray(sec.stories) || sec.stories.length > 60) return 'stories: at most 60 per section';
+    const stories = [];
+    const seen = new Set();
+    for (const st of sec.stories) {
+      if (!st || !BRIEFING_ID_RE.test(st.id || '') || seen.has(st.id)) return 'Each story needs a unique id';
+      seen.add(st.id);
+      const headline = str(st.headline, 300), text = str(st.body, 4000);
+      if (!headline || !text) return 'Each story needs a headline and body';
+      const sources = Array.isArray(st.sources)
+        ? st.sources.slice(0, 6).map((x) => ({ name: str(x && x.name, 80), url: link(x && x.url) })).filter((x) => x.url)
+        : [];
+      stories.push({ id: st.id, headline, body: text, url: link(st.url), source: str(st.source, 80), sources });
+    }
+    sections.push({ id: sec.id, title: str(sec.title, 80), stories });
+  }
+  return { sections, note: str(b.note, 500) };
 }
 
 export class SyncStore extends DurableObject {
@@ -404,6 +441,55 @@ export class SyncStore extends DurableObject {
       }
     });
     return this.getNs(ns);
+  }
+
+  // ── Daily briefing ─────────────────────────────────────────────────────
+  // Editions live in the kv table (ns 'briefing', key = date), votes in ns
+  // 'briefing-votes' (key = date + '/' + story id). Owner-only, unprefixed.
+  briefingDates() {
+    return [...this.sql.exec("SELECT key FROM kv WHERE ns = 'briefing' ORDER BY key DESC")].map((r) => r.key);
+  }
+  briefingGet(date) {
+    const r = [...this.sql.exec("SELECT value FROM kv WHERE ns = 'briefing' AND key = ?", date)][0];
+    return r && r.value ? JSON.parse(r.value) : null;
+  }
+  briefingPut(date, edition) {
+    this.sql.exec(
+      `INSERT INTO kv (ns, key, value, ts) VALUES ('briefing', ?, ?, ?)
+       ON CONFLICT (ns, key) DO UPDATE SET value = excluded.value, ts = excluded.ts`,
+      date, JSON.stringify(edition), Date.now()
+    );
+  }
+  briefingVotes(date) {
+    const out = {};
+    for (const r of this.sql.exec("SELECT key, value FROM kv WHERE ns = 'briefing-votes' AND key LIKE ?", date + '/%')) {
+      out[r.key.slice(date.length + 1)] = JSON.parse(r.value);
+    }
+    return out;
+  }
+  briefingVote(date, story, vote) {
+    const key = date + '/' + story;
+    if (vote === 0) this.sql.exec("DELETE FROM kv WHERE ns = 'briefing-votes' AND key = ?", key);
+    else {
+      this.sql.exec(
+        `INSERT INTO kv (ns, key, value, ts) VALUES ('briefing-votes', ?, ?, ?)
+         ON CONFLICT (ns, key) DO UPDATE SET value = excluded.value, ts = excluded.ts`,
+        key, JSON.stringify(vote), Date.now()
+      );
+    }
+  }
+  briefingFeedback(limit) {
+    const out = [];
+    const rows = [...this.sql.exec("SELECT key, value, ts FROM kv WHERE ns = 'briefing-votes' ORDER BY ts DESC LIMIT ?", limit)];
+    for (const r of rows) {
+      const i = r.key.indexOf('/');
+      const date = r.key.slice(0, i), story = r.key.slice(i + 1);
+      const ed = this.briefingGet(date);
+      let found = null;
+      if (ed) for (const sec of ed.sections) for (const st of sec.stories) if (st.id === story) found = { section: sec.title, headline: st.headline, url: st.url };
+      out.push({ date, story, vote: JSON.parse(r.value), ...(found || {}) });
+    }
+    return out;
   }
 
   // ── Reading progress ───────────────────────────────────────────────────
@@ -838,6 +924,53 @@ export default {
       let key;
       try { key = await unwrapKey(wrapRaw, user.key_wrapped); } catch (e) { return fail(500, 'Could not recover key'); }
       return json({ ok: true, username, key });
+    }
+
+    // ── Daily briefing (owner only; a separate publish key may write editions) ──
+    if (parts[0] === 'briefing') {
+      const header = request.headers.get('Authorization') || '';
+      const given = header.startsWith('Bearer ') ? header.slice(7) : '';
+      const publisher = !!(given && env.BRIEFING_PUBLISH_KEY && (await sameSecret(given, env.BRIEFING_PUBLISH_KEY)));
+      const owner = !publisher && (await authenticate(request, env, store));
+      const isOwner = !!(owner && owner.owner);
+      if (!publisher && !isOwner) return fail(isOwner || owner ? 403 : 401, owner ? 'Owner only' : 'Invalid or missing key');
+
+      if (parts.length === 1 && request.method === 'GET') {
+        if (!isOwner) return fail(403, 'Owner only');
+        return json({ dates: await store.briefingDates() });
+      }
+      if (parts[1] === 'feedback' && parts.length === 2 && request.method === 'GET') {
+        const n = Math.min(Math.max(Number(url.searchParams.get('limit')) || 200, 1), 1000);
+        return json({ feedback: await store.briefingFeedback(n) });
+      }
+      const date = parts[1];
+      if (!BRIEFING_DATE_RE.test(date || '')) return fail(400, 'Bad date (use YYYY-MM-DD)');
+      if (parts.length === 2 && request.method === 'GET') {
+        if (!isOwner) return fail(403, 'Owner only');
+        const edition = await store.briefingGet(date);
+        if (!edition) return fail(404, 'No edition for that date');
+        return json({ edition, votes: await store.briefingVotes(date) });
+      }
+      if (parts.length === 2 && request.method === 'PUT') {
+        const raw = await request.text();
+        if (raw.length > BRIEFING_MAX_BYTES) return fail(413, 'Edition too large');
+        let body;
+        try { body = JSON.parse(raw); } catch (e) { return fail(400, 'Invalid JSON'); }
+        const clean = cleanEdition(body);
+        if (typeof clean === 'string') return fail(400, clean);
+        await store.briefingPut(date, { ...clean, date, published: Date.now() });
+        return json({ ok: true, date });
+      }
+      if (parts.length === 3 && parts[2] === 'vote' && request.method === 'POST') {
+        if (!isOwner) return fail(403, 'Owner only');
+        const body = await readJson(request);
+        if (!body || typeof body.story !== 'string' || !BRIEFING_ID_RE.test(body.story)) return fail(400, 'Bad story id');
+        if (![1, -1, 0].includes(body.vote)) return fail(400, 'vote must be 1, -1 or 0');
+        if (!(await store.briefingGet(date))) return fail(404, 'No edition for that date');
+        await store.briefingVote(date, body.story, body.vote);
+        return json({ ok: true });
+      }
+      return fail(404, 'Not found');
     }
 
     // Everything below needs a key.
