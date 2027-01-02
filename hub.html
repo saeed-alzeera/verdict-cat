@@ -275,9 +275,9 @@
   (function () {
     showHub();
     showFolder();
-    // The Daily Briefing is owner-only, so only the owner sees its card.
+    // The Daily Briefing is owner-only (owner key or the salzeera account), so only they see its card.
     if (Gist.isConnected()) Gist.account.me().then(function (me) {
-      if (me && me.owner) document.getElementById('briefing-card').hidden = false;
+      if (me && (me.owner || me.username === 'salzeera')) document.getElementById('briefing-card').hidden = false;
     }).catch(function () {});
   })();
 </script>
