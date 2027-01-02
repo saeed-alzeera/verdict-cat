@@ -104,6 +104,9 @@ function randomHex(bytes) {
   return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// Accounts (besides the owner key) allowed to read and vote on the Daily Briefing.
+const BRIEFING_VIEWERS = ['salzeera'];
+
 async function sameSecret(a, b) {
   const enc = new TextEncoder();
   const [x, y] = await Promise.all([
@@ -932,7 +935,7 @@ export default {
       const given = header.startsWith('Bearer ') ? header.slice(7) : '';
       const publisher = !!(given && env.BRIEFING_PUBLISH_KEY && (await sameSecret(given, env.BRIEFING_PUBLISH_KEY)));
       const owner = !publisher && (await authenticate(request, env, store));
-      const isOwner = !!(owner && owner.owner);
+      const isOwner = !!(owner && (owner.owner || BRIEFING_VIEWERS.includes(owner.username)));
       if (!publisher && !isOwner) return fail(isOwner || owner ? 403 : 401, owner ? 'Owner only' : 'Invalid or missing key');
 
       if (parts.length === 1 && request.method === 'GET') {

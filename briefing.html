@@ -189,7 +189,7 @@
     var want = new URLSearchParams(location.search).get('d');
     load(dates.indexOf(want) >= 0 ? want : dates[0]);
   }).catch(function (e) {
-    message(e.status === 403 ? 'This page is only available to the site owner.' : e.message, true);
+    message(e.status === 403 ? 'This page is only available to the site owner (or the salzeera account).' : e.message, true);
   });
 })();
 </script>
